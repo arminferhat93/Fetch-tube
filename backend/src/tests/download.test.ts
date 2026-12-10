@@ -5,10 +5,10 @@
  * These tests run without a live Redis or yt-dlp binary — they exercise
  * only pure classification and configuration logic.
  */
-import { describe, it } from 'node:test';
+import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { classifyStderr, isPermanentError, PERMANENT_ERROR_CODES } from '../download/download-mp3';
+import { classifyStderr, isPermanentError, PERMANENT_ERROR_CODES, buildPotArgs, buildAuthArgs } from '../download/download-mp3';
 
 // ── classifyStderr ───────────────────────────────────────────────────────────
 
@@ -148,5 +148,87 @@ describe('isPermanentError', () => {
   it('returns false for unknown codes', () => {
     assert.equal(isPermanentError('UNKNOWN_CODE'), false);
     assert.equal(isPermanentError(''), false);
+  });
+});
+
+// ── buildPotArgs — no authentication flags ───────────────────────────────────
+
+describe('buildPotArgs — argument safety', () => {
+  const savedUrl = process.env.PO_TOKEN_PROVIDER_URL;
+
+  beforeEach(() => {
+    process.env.PO_TOKEN_PROVIDER_URL = 'http://bgutil-pot-provider:4416';
+  });
+
+  afterEach(() => {
+    if (savedUrl === undefined) {
+      delete process.env.PO_TOKEN_PROVIDER_URL;
+    } else {
+      process.env.PO_TOKEN_PROVIDER_URL = savedUrl;
+    }
+  });
+
+  it('contains the mweb,web_creator,ios player client list', () => {
+    const args = buildPotArgs();
+    const clientIdx = args.indexOf('youtube:player_client=mweb,web_creator,ios');
+    assert.ok(clientIdx !== -1, 'player_client extractor arg must be present');
+  });
+
+  it('contains the bgutil HTTP base_url', () => {
+    const args = buildPotArgs();
+    const urlIdx = args.findIndex(a => a.includes('youtubepot-bgutilhttp:base_url='));
+    assert.ok(urlIdx !== -1, 'bgutil base_url extractor arg must be present');
+  });
+
+  it('never contains --username', () => {
+    const args = buildPotArgs();
+    assert.ok(!args.includes('--username'), 'must not contain --username');
+  });
+
+  it('never contains --password', () => {
+    const args = buildPotArgs();
+    assert.ok(!args.includes('--password'), 'must not contain --password');
+  });
+
+  it('never contains oauth2', () => {
+    const args = buildPotArgs();
+    assert.ok(!args.some(a => a.toLowerCase().includes('oauth2')), 'must not contain oauth2');
+  });
+
+  it('returns empty array when PO_TOKEN_PROVIDER_URL is not set', () => {
+    delete process.env.PO_TOKEN_PROVIDER_URL;
+    assert.deepEqual(buildPotArgs(), []);
+  });
+});
+
+// ── buildAuthArgs — no credentials by default ────────────────────────────────
+
+describe('buildAuthArgs — argument safety', () => {
+  it('returns empty array when no cookies path is given', () => {
+    assert.deepEqual(buildAuthArgs(undefined), []);
+    assert.deepEqual(buildAuthArgs(), []);
+  });
+
+  it('returns --cookies flag only when a path is explicitly provided', () => {
+    const args = buildAuthArgs('/app/cookies.txt');
+    assert.deepEqual(args, ['--cookies', '/app/cookies.txt']);
+  });
+
+  it('never contains --username or --password', () => {
+    const args = buildAuthArgs('/app/cookies.txt');
+    assert.ok(!args.includes('--username'), 'must not contain --username');
+    assert.ok(!args.includes('--password'), 'must not contain --password');
+  });
+
+  it('never contains oauth2 regardless of env vars', () => {
+    process.env.YTDLP_USE_OAUTH2 = 'true';
+    try {
+      const withCookies = buildAuthArgs('/app/cookies.txt');
+      const withoutCookies = buildAuthArgs();
+      const allArgs = [...withCookies, ...withoutCookies];
+      assert.ok(!allArgs.some(a => a.toLowerCase().includes('oauth2')), 'must not contain oauth2');
+    } finally {
+      delete process.env.YTDLP_USE_OAUTH2;
+    }
   });
 });
