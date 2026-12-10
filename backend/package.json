@@ -8,7 +8,7 @@
     "dev": "tsx watch --env-file ../.env app.ts",
     "dev:docker": "tsx watch app.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test src/tests/security.test.ts"
+    "test": "node --import tsx --test src/tests/security.test.ts src/tests/download.test.ts"
   },
   "dependencies": {
     "archiver": "^7.0.1",

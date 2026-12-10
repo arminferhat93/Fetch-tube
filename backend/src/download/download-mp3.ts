@@ -8,52 +8,92 @@ import { isValidVideoId, isValidPlaylistId, isAllowedYouTubeUrl } from '../lib/v
 
 // ── Error classification ──────────────────────────────────────────────────────
 
-function classifyStderr(stderr: string, exitCode: number): { errorCode: string; message: string } {
-  // Genuine account authentication (private / membership-only content)
+// Error codes that signal a permanent content restriction.
+// Jobs with these codes must NOT be retried — retrying wastes resources and
+// won't change the outcome. DownloadWorker throws UnrecoverableError for these.
+export const PERMANENT_ERROR_CODES = new Set([
+  'VIDEO_PRIVATE',
+  'AGE_RESTRICTED',
+  'MEMBERSHIP_REQUIRED',
+  'VIDEO_UNAVAILABLE',
+  'GEO_RESTRICTED',
+  'INVALID_INPUT',
+]);
+
+export function isPermanentError(errorCode: string): boolean {
+  return PERMANENT_ERROR_CODES.has(errorCode);
+}
+
+export function classifyStderr(stderr: string, exitCode: number): { errorCode: string; message: string } {
+  // ── Permanent content restrictions ───────────────────────────────────────────
+  // These are platform access decisions that will not change on retry.
+
   if (/This video is private/i.test(stderr)) {
     return { errorCode: 'VIDEO_PRIVATE', message: 'This video is private and cannot be downloaded.' };
   }
+
   if (/age.?restrict/i.test(stderr)) {
-    return { errorCode: 'AGE_RESTRICTED', message: 'This video is age-restricted — valid cookies are required.' };
+    return { errorCode: 'AGE_RESTRICTED', message: 'This video is age-restricted and cannot be downloaded.' };
   }
+
   if (/members.?only|membership.?required/i.test(stderr)) {
-    return { errorCode: 'AUTH_REQUIRED', message: 'This video requires a YouTube channel membership.' };
-  }
-  // Bot/IP detection and cookie prompts.
-  // "Use --cookies" does NOT mean the content requires authentication — YouTube
-  // emits it when it bot-detects the request or when cookies are stale.
-  // Genuine auth requirements (private/age-restricted/membership) are caught above.
-  if (/Sign in to confirm you.re not a bot|bot.?detection|Use --cookies|LOGIN_REQUIRED/i.test(stderr)) {
-    return { errorCode: 'BOT_DETECTION', message: 'YouTube is blocking this request. This is likely an IP or PO token issue, not a missing account. Try again shortly.' };
+    return { errorCode: 'MEMBERSHIP_REQUIRED', message: 'This video requires a YouTube channel membership.' };
   }
 
-  // PO token provider errors
-  if (/pot.?provider|po.?token|BgUtils/i.test(stderr)) {
-    return { errorCode: 'PO_TOKEN_ERROR', message: 'PO token provider returned an error.' };
+  if (/not available in your country|geo.?block|geo.?restrict|not available.*(?:country|location|region)|blocked.*(?:country|region)/i.test(stderr)) {
+    return { errorCode: 'GEO_RESTRICTED', message: 'This video is not available in this region.' };
   }
 
-  // HTTP-level errors
-  if (/HTTP Error 403|403.?Forbidden/i.test(stderr)) {
-    return { errorCode: 'HTTP_403', message: 'YouTube returned 403 Forbidden — the server IP may be blocked.' };
-  }
-  if (/HTTP Error 429|Too Many Requests|rate.?limit/i.test(stderr)) {
-    return { errorCode: 'RATE_LIMITED', message: 'YouTube rate limit exceeded. Try again in a few minutes.' };
+  // Post-live streams (video exists but formats not yet processed) and genuinely
+  // removed/unavailable videos. Both are permanent from the caller's perspective.
+  if (/live stream recording is not available|Livestream has ended and is being processed|Post.?Live Manifestless/i.test(stderr)) {
+    return { errorCode: 'VIDEO_UNAVAILABLE', message: 'This live stream recording is not yet available. YouTube may still be processing it.' };
   }
 
-  // Network / connectivity
-  if (/Unable to connect|Connection refused|Network(?:Error| is unreachable)|URLError|socket/i.test(stderr)) {
-    return { errorCode: 'NETWORK_ERROR', message: 'Network error while connecting to YouTube.' };
-  }
-
-  // Video availability
-  if (/Video unavailable|This video (?:is not available|is unavailable|has been removed|was removed)/i.test(stderr)) {
+  if (/Video unavailable|This video (?:is not available|is unavailable|has been removed|was removed)|UNPLAYABLE/i.test(stderr)) {
     return { errorCode: 'VIDEO_UNAVAILABLE', message: 'This video is unavailable or has been removed.' };
   }
 
-  return { errorCode: 'UNKNOWN', message: `yt-dlp exited with code ${exitCode}` };
+  // ── Transient access failures (may resolve on retry) ─────────────────────────
+
+  // "Use --cookies" is NOT a missing-auth signal for public videos — YouTube emits
+  // it on bot-detected requests. LOGIN_REQUIRED from the mweb player on a public
+  // video is the GVS PO Token binding experiment, not a real auth requirement.
+  // Genuine account requirements are caught above by private/age/membership checks.
+  if (/Sign in to confirm you.re not a bot|Use --cookies/i.test(stderr)) {
+    return { errorCode: 'BOT_DETECTION', message: 'YouTube is temporarily restricting requests from this service. Please try again later.' };
+  }
+
+  if (/LOGIN_REQUIRED/i.test(stderr)) {
+    return { errorCode: 'BOT_DETECTION', message: 'YouTube is temporarily restricting requests from this service. Please try again later.' };
+  }
+
+  if (/HTTP Error 429|Too Many Requests|rate.?limit/i.test(stderr)) {
+    return { errorCode: 'RATE_LIMITED', message: 'YouTube rate limit exceeded. Please try again in a few minutes.' };
+  }
+
+  if (/Unable to connect|Connection refused|Network(?:Error| is unreachable)|URLError|socket/i.test(stderr)) {
+    return { errorCode: 'NETWORK_ERROR', message: 'Network error while connecting to YouTube. Please try again.' };
+  }
+
+  // ── Infrastructure failures ───────────────────────────────────────────────────
+
+  if (/pot.?provider|po.?token|BgUtils/i.test(stderr)) {
+    return { errorCode: 'PO_TOKEN_FAILURE', message: 'PO token provider error. Please try again shortly.' };
+  }
+
+  if (/HTTP Error 403|403.?Forbidden/i.test(stderr)) {
+    return { errorCode: 'HTTP_403', message: 'YouTube returned 403 Forbidden. The server IP may be temporarily blocked.' };
+  }
+
+  if (/ffmpeg|FFmpeg|Error merging|muxing/i.test(stderr) && exitCode !== 0) {
+    return { errorCode: 'FFMPEG_ERROR', message: 'Audio/video processing failed. Please try again.' };
+  }
+
+  return { errorCode: 'EXTRACTION_FAILED', message: `Could not extract this video (exit ${exitCode}).` };
 }
 
-function ytdlpError(stderr: string, exitCode: number): Error {
+export function ytdlpError(stderr: string, exitCode: number): Error {
   const { errorCode, message } = classifyStderr(stderr, exitCode);
   process.stderr.write(`[yt-dlp:${errorCode}] ${stderr.slice(-800).trim()}\n`);
   return new Error(`[${errorCode}] ${message}`);
@@ -99,9 +139,15 @@ function checkBinary(bin: string, versionFlag = '--version'): Promise<boolean> {
 }
 
 // PO token provider args — only added when PO_TOKEN_PROVIDER_URL is configured.
-// Player client order: mweb first (bgutil is optimised for it on datacenter IPs),
-// ios as automatic fallback for videos where YouTube's GVS PO Token binding
-// experiment makes mweb return LOGIN_REQUIRED (ios never needs a PO token).
+//
+// Player client selection strategy:
+//   mweb        — primary client bgutil is designed for; works well on datacenter IPs.
+//   web_creator — YouTube Studio client; different bot-detection path, good fallback.
+//   ios         — mobile client; never requires PO tokens for public videos.
+//
+// When YouTube runs the GVS PO Token binding experiment against mweb (detected as
+// "LOGIN_REQUIRED" in the mweb player response), yt-dlp automatically advances to
+// the next client in the list. ios will succeed without needing a PO token at all.
 function buildPotArgs(): string[] {
   const potUrl = process.env.PO_TOKEN_PROVIDER_URL;
   if (!potUrl) return [];
@@ -191,6 +237,7 @@ export function downloadToTemp(url: string, opts: DownloadOptions, tmpDir: strin
     proc.on('error', reject);
     proc.on('close', (code) => {
       if (code !== 0) {
+        fs.rm(tmpPath, { force: true }, () => {});
         reject(ytdlpError(stderrBuf, code ?? 1));
         return;
       }

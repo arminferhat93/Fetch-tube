@@ -1,12 +1,18 @@
-import { Worker } from 'bullmq';
+import { Worker, UnrecoverableError } from 'bullmq';
 import { redisConnection } from '../queues/download.queue';
 import { processDownloadJob } from '../services/DownloadService';
 import { ensureStorageDir, cleanupOldFiles } from '../services/ZipService';
 import { logger } from '../lib/logger';
+import { isPermanentError } from '../download/download-mp3';
 import type { DownloadJobData, DownloadJobResult } from '../types/index';
 
 const WORKER_CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY ?? '3', 10);
 const log = logger.child({ component: 'worker' });
+
+// Extract the error code prefix from messages formatted as "[CODE] description".
+function extractErrorCode(message: string): string {
+  return message.match(/^\[([A-Z_]+)\]/)?.[1] ?? '';
+}
 
 export function startDownloadWorker(): Worker<DownloadJobData, DownloadJobResult> {
   const worker = new Worker<DownloadJobData, DownloadJobResult>(
@@ -15,14 +21,23 @@ export function startDownloadWorker(): Worker<DownloadJobData, DownloadJobResult
       const jobLog = log.child({ jobId: job.id });
       jobLog.info({ mode: job.data.mode, tracks: job.data.ids?.length ?? 0, playlist: job.data.playlist ?? null }, 'job started');
 
-      const result = await processDownloadJob(
-        job.id!,
-        job.data,
-        async (pct) => { await job.updateProgress(pct); },
-      );
-
-      jobLog.info({ fileCount: result.fileCount, failedCount: result.failedCount, isZip: result.isZip }, 'job completed');
-      return result;
+      try {
+        const result = await processDownloadJob(
+          job.id!,
+          job.data,
+          async (pct) => { await job.updateProgress(pct); },
+        );
+        jobLog.info({ fileCount: result.fileCount, failedCount: result.failedCount, isZip: result.isZip }, 'job completed');
+        return result;
+      } catch (err) {
+        const errorCode = extractErrorCode((err as Error).message);
+        if (isPermanentError(errorCode)) {
+          // Permanent failures (private, unavailable, geo-blocked, age-restricted, etc.)
+          // will never succeed on retry — skip the retry queue immediately.
+          throw new UnrecoverableError((err as Error).message);
+        }
+        throw err;
+      }
     },
     {
       connection: redisConnection,
