@@ -23,7 +23,7 @@ function classifyStderr(stderr: string, exitCode: number): { errorCode: string; 
   // "Use --cookies" does NOT mean the content requires authentication — YouTube
   // emits it when it bot-detects the request or when cookies are stale.
   // Genuine auth requirements (private/age-restricted/membership) are caught above.
-  if (/Sign in to confirm you.re not a bot|bot.?detection|Use --cookies/i.test(stderr)) {
+  if (/Sign in to confirm you.re not a bot|bot.?detection|Use --cookies|LOGIN_REQUIRED/i.test(stderr)) {
     return { errorCode: 'BOT_DETECTION', message: 'YouTube is blocking this request. This is likely an IP or PO token issue, not a missing account. Try again shortly.' };
   }
 
@@ -106,7 +106,7 @@ function buildPotArgs(): string[] {
   const potUrl = process.env.PO_TOKEN_PROVIDER_URL;
   if (!potUrl) return [];
   return [
-    '--extractor-args', 'youtube:player_client=mweb,ios',
+    '--extractor-args', 'youtube:player_client=mweb,web_creator,ios',
     '--extractor-args', `youtubepot-bgutilhttp:base_url=${potUrl}`,
   ];
 }
