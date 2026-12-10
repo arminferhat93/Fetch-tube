@@ -99,14 +99,14 @@ function checkBinary(bin: string, versionFlag = '--version'): Promise<boolean> {
 }
 
 // PO token provider args — only added when PO_TOKEN_PROVIDER_URL is configured.
-// mweb is the player client bgutil is designed for: it reliably obtains PO tokens
-// on datacenter IPs without triggering YouTube's bot-detection as aggressively as
-// the default web/android clients do.
+// Player client order: mweb first (bgutil is optimised for it on datacenter IPs),
+// ios as automatic fallback for videos where YouTube's GVS PO Token binding
+// experiment makes mweb return LOGIN_REQUIRED (ios never needs a PO token).
 function buildPotArgs(): string[] {
   const potUrl = process.env.PO_TOKEN_PROVIDER_URL;
   if (!potUrl) return [];
   return [
-    '--extractor-args', 'youtube:player_client=mweb',
+    '--extractor-args', 'youtube:player_client=mweb,ios',
     '--extractor-args', `youtubepot-bgutilhttp:base_url=${potUrl}`,
   ];
 }
