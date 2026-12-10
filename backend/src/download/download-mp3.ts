@@ -157,6 +157,16 @@ function buildPotArgs(): string[] {
   ];
 }
 
+// OAuth2 persistent authentication args.
+// Set YTDLP_USE_OAUTH2=true after completing the one-time device auth setup:
+//   docker compose -f docker-compose-production.yml exec backend \
+//     yt-dlp --username oauth2 --password "" https://www.youtube.com
+// Tokens are cached in the ytdlp_cache volume and refresh automatically.
+function buildOauth2Args(): string[] {
+  if (process.env.YTDLP_USE_OAUTH2 !== 'true') return [];
+  return ['--username', 'oauth2', '--password', ''];
+}
+
 function buildAuthArgs(cookies?: string): string[] {
   if (cookies) return ['--cookies', cookies];
   return [];
@@ -194,6 +204,7 @@ export function getVideoFilename(url: string, opts: DownloadOptions): Promise<st
   const ext = opts.mode === 'audio' ? 'mp3' : 'mp4';
   const args = [url, ...buildPotArgs(), '--print', `%(title)s.${ext}`, '--no-download', '--no-warnings'];
   args.push(...buildAuthArgs(opts.cookies));
+  args.push(...buildOauth2Args());
   return new Promise((resolve, reject) => {
     const p = spawn('yt-dlp', args);
     let out = '';
@@ -212,6 +223,7 @@ export function getVideoFilename(url: string, opts: DownloadOptions): Promise<st
 export function createAudioStream(url: string, opts: DownloadOptions, onProgress?: ProgressCallback): Readable {
   const args = [url, ...buildFormatArgs(opts), '-o', '-', '--no-playlist', '--no-warnings'];
   args.push(...buildAuthArgs(opts.cookies));
+  args.push(...buildOauth2Args());
   const proc = spawn('yt-dlp', args);
   if (onProgress) {
     watchProgress(proc.stderr, onProgress);
@@ -228,6 +240,7 @@ export function downloadToTemp(url: string, opts: DownloadOptions, tmpDir: strin
   const tmpPath = path.join(tmpDir, `tmp-${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`);
   const args = [url, ...buildFormatArgs(opts), '-o', tmpPath, '--no-playlist'];
   args.push(...buildAuthArgs(opts.cookies));
+  args.push(...buildOauth2Args());
 
   return new Promise((resolve, reject) => {
     let stderrBuf = '';
@@ -253,6 +266,7 @@ export function downloadToTemp(url: string, opts: DownloadOptions, tmpDir: strin
 export function downloadToFile(url: string, opts: DownloadOptions, outPath: string, onProgress?: ProgressCallback): Promise<Readable> {
   const args = [url, ...buildFormatArgs(opts), '-o', outPath, '--no-playlist'];
   args.push(...buildAuthArgs(opts.cookies));
+  args.push(...buildOauth2Args());
 
   return new Promise((resolve, reject) => {
     let stderrBuf = '';
@@ -279,6 +293,7 @@ export function getPlaylistIds(playlistId: string, cookies?: string): Promise<st
     ...buildPotArgs(), '--flat-playlist', '--print', 'id', '--no-warnings',
   ];
   args.push(...buildAuthArgs(cookies));
+  args.push(...buildOauth2Args());
   return new Promise((resolve, reject) => {
     const p = spawn('yt-dlp', args);
     let out = '';
@@ -302,6 +317,7 @@ export function getPlaylistTitle(playlistId: string, cookies?: string): Promise<
     '--no-warnings',
   ];
   args.push(...buildAuthArgs(cookies));
+  args.push(...buildOauth2Args());
   return new Promise((resolve) => {
     const p = spawn('yt-dlp', args);
     let out = '';
