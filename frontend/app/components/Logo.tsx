@@ -13,38 +13,37 @@ const FetchTubeLogo = ({ width = "100%", height = "100%", className = "" }) => {
             <defs>
                 {/* Style Block for Fonts & Drop Shadows */}
                 <style>{`
-          @import url('https://fonts.googleapis.com/css2?family=Inter:wght@700;900&display=swap');
-          .logo-text-main { 
-            font-family: 'Inter', sans-serif; 
-            font-weight: 900; 
-            fill: #ffffff; 
-            font-size: 64px; 
-            letter-spacing: 2px; 
+          .logo-text-main {
+            font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+            font-weight: 900;
+            fill: #ffffff;
+            font-size: 64px;
+            letter-spacing: 2px;
           }
-          .logo-text-accent { 
-            font-family: 'Inter', sans-serif; 
-            font-weight: 900; 
-            fill: #ff5241; 
-            font-size: 64px; 
-            letter-spacing: 2px; 
-            filter: drop-shadow(0px 0px 10px rgba(255, 82, 65, 0.4)); 
+          .logo-text-accent {
+            font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+            font-weight: 900;
+            fill: #ff5241;
+            font-size: 64px;
+            letter-spacing: 2px;
+            filter: drop-shadow(0px 0px 10px rgba(255, 82, 65, 0.4));
           }
-          .logo-text-sub { 
-            font-family: 'Inter', sans-serif; 
-            font-weight: 700; 
-            fill: #a0a5b5; 
-            font-size: 16px; 
-            letter-spacing: 6px; 
+          .logo-text-sub {
+            font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+            font-weight: 700;
+            fill: #a0a5b5;
+            font-size: 16px;
+            letter-spacing: 6px;
           }
-          .vortex-glow { 
-            filter: drop-shadow(0px 0px 15px rgba(255, 82, 65, 0.5)); 
+          .vortex-glow {
+            filter: drop-shadow(0px 0px 15px rgba(255, 82, 65, 0.5));
           }
         `}</style>
 
                 {/* Vibrant Gradient matching oklch(57.7% 0.245 27.325) */}
                 <linearGradient id="logoAccentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stop-color="#ff7360" />
-                    <stop offset="100%" stop-color="#e63522" />
+                    <stop offset="0%" stopColor="#ff7360" />
+                    <stop offset="100%" stopColor="#e63522" />
                 </linearGradient>
             </defs>
 
@@ -61,7 +60,7 @@ const FetchTubeLogo = ({ width = "100%", height = "100%", className = "" }) => {
                 <polygon fill="#ff5241" points="-15,-15 -15,15 12,0" opacity="0.3" />
 
                 {/* Mini 'Y' Accent */}
-                <text x="-68" y="12" font-family="'Inter', sans-serif" font-weight="900" font-size="28" fill="#ffffff" opacity="0.8">Y</text>
+                <text x="-68" y="12" fontFamily="'Inter', ui-sans-serif, sans-serif" fontWeight="900" fontSize="28" fill="#ffffff" opacity="0.8">Y</text>
 
                 {/* Bold White Download Arrow */}
                 <g transform="translate(10, -5)">

@@ -1,232 +1,129 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { Route } from "./+types/home";
-import {
-  createDownload,
-  getJobStatus,
-  getDownloadUrl,
-  type DownloadMode,
-  type JobState,
-  type JobStatus,
-} from "~/lib/api";
-import { useToast } from "~/components/Toast";
-import {
-  trackDownloadStarted,
-  trackDownloadCompleted,
-  trackDownloadFailed,
-  type InputType,
-} from "~/lib/analytics";
-import FetchTubeLogo from '~/components/Logo';
+import { getDownloadUrl, type DownloadMode } from "~/lib/api";
+import { useDownload } from "~/lib/useDownload";
+import FetchTubeLogo from "~/components/Logo";
+import { Spinner } from "~/components/Spinner";
+import { StatusBadge } from "~/components/StatusBadge";
+import { ToggleGroup } from "~/components/ToggleGroup";
+import { FaqItem } from "~/components/FaqItem";
 
-const SITE_URL = (import.meta.env.VITE_SITE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+const SITE_URL = (import.meta.env.VITE_SITE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
+const BASE     = SITE_URL || "https://fetch-tube.com";
 
-const SEO_TITLE       = 'FetchTube – Free YouTube Downloader | MP3 & MP4';
-const SEO_DESCRIPTION = 'Download any YouTube video or playlist as MP3 or MP4 for free. No registration, no limits. Single videos download instantly — playlists come as a ZIP archive.';
-const SEO_IMAGE       = `${SITE_URL}/fetch_tube.png`;
-const SEO_KEYWORDS    = 'youtube downloader, youtube to mp3, youtube to mp4, download youtube video, download youtube playlist, free youtube downloader, online youtube converter, mp3 downloader, mp4 downloader, fetchtube';
+const SEO_TITLE       = "FetchTube – Free YouTube Downloader | MP3 & MP4";
+const SEO_DESCRIPTION = "Download any YouTube video or playlist as MP3 or MP4 for free. No registration, no limits. Single videos download instantly — playlists come as a ZIP archive.";
+const SEO_IMAGE       = `${BASE}/fetch_tube.png`;
+const SEO_KEYWORDS    = "youtube downloader, youtube to mp3, youtube to mp4, download youtube video, download youtube playlist, free youtube downloader, online youtube converter, mp3 downloader, mp4 downloader, fetchtube";
 
 export const links: Route.LinksFunction = () => [
-  ...(SITE_URL ? [{ rel: 'canonical', href: SITE_URL }] : []),
+  ...(SITE_URL ? [{ rel: "canonical", href: BASE }] : []),
 ];
 
 export function meta({}: Route.MetaArgs) {
   return [
     { title: SEO_TITLE },
-    { name: 'description',        content: SEO_DESCRIPTION },
-    { name: 'keywords',           content: SEO_KEYWORDS },
-    { name: 'robots',             content: 'index, follow' },
-    { name: 'author',             content: import.meta.env.VITE_CREATED_BY ?? 'FetchTube' },
+    { name: "description",        content: SEO_DESCRIPTION },
+    { name: "keywords",           content: SEO_KEYWORDS },
+    { name: "robots",             content: "index, follow" },
+    { name: "author",             content: import.meta.env.VITE_CREATED_BY ?? "FetchTube" },
 
     // Open Graph
-    { property: 'og:type',        content: 'website' },
-    { property: 'og:url',         content: SITE_URL },
-    { property: 'og:site_name',   content: 'FetchTube' },
-    { property: 'og:title',       content: SEO_TITLE },
-    { property: 'og:description', content: SEO_DESCRIPTION },
-    { property: 'og:image',       content: SEO_IMAGE },
-    { property: 'og:locale',      content: 'en_US' },
+    { property: "og:type",        content: "website" },
+    { property: "og:url",         content: BASE },
+    { property: "og:site_name",   content: "FetchTube" },
+    { property: "og:title",       content: SEO_TITLE },
+    { property: "og:description", content: SEO_DESCRIPTION },
+    { property: "og:image",       content: SEO_IMAGE },
+    { property: "og:locale",      content: "en_US" },
 
     // Twitter / X Card
-    { name: 'twitter:card',        content: 'summary' },
-    { name: 'twitter:title',       content: SEO_TITLE },
-    { name: 'twitter:description', content: SEO_DESCRIPTION },
-    { name: 'twitter:image',       content: SEO_IMAGE },
+    { name: "twitter:card",        content: "summary" },
+    { name: "twitter:title",       content: SEO_TITLE },
+    { name: "twitter:description", content: SEO_DESCRIPTION },
+    { name: "twitter:image",       content: SEO_IMAGE },
+
+    // Hreflang
+    { tagName: "link", rel: "alternate", hrefLang: "en",      href: BASE },
+    { tagName: "link", rel: "alternate", hrefLang: "bs-BA",   href: `${BASE}/bs` },
+    { tagName: "link", rel: "alternate", hrefLang: "x-default", href: BASE },
   ];
 }
 
-const JSON_LD_APP = {
-  '@context': 'https://schema.org',
-  '@type': 'WebApplication',
-  name: 'FetchTube',
-  url: SITE_URL || undefined,
+const JSON_LD_WEBSITE = {
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  name: "FetchTube",
+  url: BASE,
   description: SEO_DESCRIPTION,
-  applicationCategory: 'MultimediaApplication',
-  operatingSystem: 'Web',
-  inLanguage: 'en',
-  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
-  aggregateRating: {
-    '@type': 'AggregateRating',
-    ratingValue: '4.8',
-    ratingCount: '1024',
-    bestRating: '5',
-    worstRating: '1',
-  },
+  inLanguage: "en",
+};
+
+const JSON_LD_APP = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: "FetchTube",
+  url: BASE,
+  description: SEO_DESCRIPTION,
+  applicationCategory: "MultimediaApplication",
+  operatingSystem: "Web",
+  inLanguage: "en",
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
   featureList: [
-    'Download YouTube videos as MP3',
-    'Download YouTube videos as MP4',
-    'Download entire YouTube playlists',
-    'No registration required',
-    'Free to use',
+    "Download YouTube videos as MP3",
+    "Download YouTube videos as MP4",
+    "Download entire YouTube playlists",
+    "No registration required",
+    "Free to use",
   ],
 };
 
 const JSON_LD_FAQ = {
-  '@context': 'https://schema.org',
-  '@type': 'FAQPage',
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
   mainEntity: [
     {
-      '@type': 'Question',
-      name: 'How do I download a YouTube video as MP3?',
+      "@type": "Question",
+      name: "How do I download a YouTube video as MP3?",
       acceptedAnswer: {
-        '@type': 'Answer',
-        text: 'Paste the YouTube video URL or ID into FetchTube, select Audio format, choose your preferred bitrate (128, 192, or 320 kbps), and click Download. Your MP3 will be ready in seconds.',
+        "@type": "Answer",
+        text: "Paste the YouTube video URL or ID into FetchTube, select Audio format, choose your preferred bitrate (128, 192, or 320 kbps), and click Download. Your MP3 will be ready in seconds.",
       },
     },
     {
-      '@type': 'Question',
-      name: 'How do I download a YouTube playlist?',
+      "@type": "Question",
+      name: "How do I download a YouTube playlist?",
       acceptedAnswer: {
-        '@type': 'Answer',
-        text: 'Copy the playlist URL from YouTube (it must be a public playlist starting with PL, FL, UU, or LL) and paste it into FetchTube. All tracks will be downloaded and packaged as a ZIP file.',
+        "@type": "Answer",
+        text: "Copy the playlist URL from YouTube (it must be a public playlist starting with PL, FL, UU, or LL) and paste it into FetchTube. All tracks will be downloaded and packaged as a ZIP file.",
       },
     },
     {
-      '@type': 'Question',
-      name: 'Is FetchTube free to use?',
+      "@type": "Question",
+      name: "Is FetchTube free to use?",
       acceptedAnswer: {
-        '@type': 'Answer',
-        text: 'Yes, FetchTube is completely free. No account, no registration, and no limits on downloads.',
+        "@type": "Answer",
+        text: "Yes, FetchTube is completely free. No account, no registration, and no limits on downloads.",
       },
     },
     {
-      '@type': 'Question',
-      name: 'What formats can I download from YouTube?',
+      "@type": "Question",
+      name: "What formats can I download from YouTube?",
       acceptedAnswer: {
-        '@type': 'Answer',
-        text: 'FetchTube supports MP3 (audio only, up to 320 kbps) and MP4 (video, up to 1440p). Single videos download as individual files; playlists are packaged as a ZIP archive.',
+        "@type": "Answer",
+        text: "FetchTube supports MP3 (audio only, up to 320 kbps) and MP4 (video, up to 1440p). Single videos download as individual files; playlists are packaged as a ZIP archive.",
       },
     },
     {
-      '@type': 'Question',
-      name: 'Why does the download say "Sign in to confirm"?',
+      "@type": "Question",
+      name: "Why did my download fail?",
       acceptedAnswer: {
-        '@type': 'Answer',
-        text: 'FetchTube uses an authenticated download method that bypasses YouTube bot detection. If you see this error, try again in a few seconds — it is usually temporary.',
+        "@type": "Answer",
+        text: "Downloads can fail if the video is private, age-restricted, or has been removed from YouTube. FetchTube only supports publicly accessible content. If a public video fails, try again after a few seconds — temporary issues usually resolve quickly.",
       },
     },
   ],
 };
-
-/* ── URL / ID parsing ────────────────────────────────────────── */
-
-// Real user-created playlists start with PL, FL, UU, or LL.
-// RD/OL/TL/etc. are auto-generated YouTube mixes — yt-dlp can't fetch them.
-function isDownloadablePlaylist(id: string): boolean {
-  return /^(?:PL|FL|UU|LL)[A-Za-z0-9_-]{10,}$/.test(id);
-}
-
-function parseInput(raw: string): { ids?: string[]; playlist?: string } | null {
-  const s = raw.trim();
-  if (!s) return null;
-
-  // Extract video ID first (present in most URLs, including mix/radio URLs).
-  const videoMatch = s.match(/(?:[?&]v=|youtu\.be\/|shorts\/)([A-Za-z0-9_-]{11})/);
-
-  // Only treat list= as a playlist when it's a real user playlist.
-  const listMatch = s.match(/[?&]list=([A-Za-z0-9_-]+)/);
-  if (listMatch && isDownloadablePlaylist(listMatch[1])) {
-    return { playlist: listMatch[1] };
-  }
-
-  // Mix/radio URLs — fall back to the video ID in the same URL.
-  if (videoMatch) return { ids: [videoMatch[1]] };
-
-  // Bare playlist ID typed directly.
-  if (isDownloadablePlaylist(s)) return { playlist: s };
-
-  // Multiple video IDs / URLs pasted line-by-line or comma-separated.
-  const ids: string[] = [];
-  for (const part of s.split(/[,\n\s]+/).filter(Boolean)) {
-    const m = part.match(/(?:v=|youtu\.be\/|shorts\/)([A-Za-z0-9_-]{11})/);
-    if (m) ids.push(m[1]);
-    else if (/^[A-Za-z0-9_-]{11}$/.test(part)) ids.push(part);
-  }
-  return ids.length ? { ids } : null;
-}
-
-/* ── Status badge ────────────────────────────────────────────── */
-
-const BADGE: Record<JobState, { wrap: string; dot: string; label: string; pulse: boolean }> = {
-  waiting:   { wrap: "bg-zinc-800 text-zinc-300",    dot: "bg-zinc-500",  label: "Queued",      pulse: false },
-  active:    { wrap: "bg-blue-500/10 text-blue-400", dot: "bg-blue-400",  label: "Processing",  pulse: true  },
-  completed: { wrap: "bg-green-500/10 text-green-400", dot: "bg-green-400", label: "Completed", pulse: false },
-  failed:    { wrap: "bg-red-500/10 text-red-400",   dot: "bg-red-400",   label: "Failed",      pulse: false },
-};
-
-function StatusBadge({ status }: { status: JobState }) {
-  const b = BADGE[status];
-  return (
-    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${b.wrap}`}>
-      <span className={`w-1.5 h-1.5 rounded-full ${b.dot} ${b.pulse ? "animate-pulse" : ""}`} />
-      {b.label}
-    </span>
-  );
-}
-
-/* ── Spinner ─────────────────────────────────────────────────── */
-
-function Spinner({ className = "w-4 h-4" }: { className?: string }) {
-  return (
-    <svg className={`animate-spin ${className}`} viewBox="0 0 24 24" fill="none">
-      <circle className="opacity-20" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-      <path className="opacity-80" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-    </svg>
-  );
-}
-
-/* ── Toggle group ────────────────────────────────────────────── */
-
-function ToggleGroup<T extends string>({
-  options,
-  value,
-  onChange,
-  disabled,
-}: {
-  options: { value: T; label: string; icon?: React.ReactNode }[];
-  value: T;
-  onChange: (v: T) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          disabled={disabled}
-          onClick={() => onChange(o.value)}
-          className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-sm font-medium transition-all duration-200
-            ${value === o.value
-              ? "bg-red-600 text-white shadow-lg shadow-red-500/25 scale-[1.02]"
-              : "bg-zinc-800/80 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
-            } disabled:opacity-40 disabled:pointer-events-none`}
-        >
-          {o.icon}
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /* ── Video guide ─────────────────────────────────────────────── */
 
@@ -270,7 +167,7 @@ function VideoGuide() {
         tabIndex={0}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setOpen((v) => !v); }}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setOpen((v) => !v); }}
         className="w-full flex items-center justify-between px-5 py-4 text-left hover:bg-zinc-800/40 transition-colors cursor-pointer"
       >
         <div className="flex items-center gap-3">
@@ -293,36 +190,38 @@ function VideoGuide() {
         </svg>
       </div>
 
-      {open && (
-        <div className="px-5 pb-6 space-y-6 border-t border-zinc-800/60 pt-5">
-          {VIDEO_STEPS.map((section) => (
-            <div key={section.number} className="space-y-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-6 h-6 rounded-md bg-red-600/15 border border-red-500/20 text-red-400 text-xs font-bold flex items-center justify-center flex-shrink-0">
-                  {section.number}
-                </div>
-                <h3 className="text-sm font-semibold text-zinc-200">{section.title}</h3>
+      {/* Always in DOM so crawlers can index the guide content */}
+      <div
+        className="px-5 pb-6 space-y-6 border-t border-zinc-800/60 pt-5"
+        style={{ display: open ? undefined : "none" }}
+      >
+        {VIDEO_STEPS.map((section) => (
+          <div key={section.number} className="space-y-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-6 h-6 rounded-md bg-red-600/15 border border-red-500/20 text-red-400 text-xs font-bold flex items-center justify-center flex-shrink-0">
+                {section.number}
               </div>
-              <ol className="space-y-2 ml-8">
-                {section.steps.map((step, i) => (
-                  <li key={i} className="flex gap-2.5 text-xs text-zinc-400 leading-relaxed">
-                    <span className="text-zinc-600 tabular-nums flex-shrink-0 w-4">{i + 1}.</span>
-                    <span>{step}</span>
-                  </li>
-                ))}
-              </ol>
-              {section.highlight && (
-                <div className="ml-8 flex items-start gap-2 bg-red-500/5 border border-red-500/15 rounded-lg px-3 py-2.5">
-                  <svg className="w-3.5 h-3.5 text-red-400 flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
-                  </svg>
-                  <p className="text-xs text-red-300">{section.highlight}</p>
-                </div>
-              )}
+              <h3 className="text-sm font-semibold text-zinc-200">{section.title}</h3>
             </div>
-          ))}
-        </div>
-      )}
+            <ol className="space-y-2 ml-8">
+              {section.steps.map((step, i) => (
+                <li key={i} className="flex gap-2.5 text-xs text-zinc-400 leading-relaxed">
+                  <span className="text-zinc-600 tabular-nums flex-shrink-0 w-4">{i + 1}.</span>
+                  <span>{step}</span>
+                </li>
+              ))}
+            </ol>
+            {section.highlight && (
+              <div className="ml-8 flex items-start gap-2 bg-red-500/5 border border-red-500/15 rounded-lg px-3 py-2.5">
+                <svg className="w-3.5 h-3.5 text-red-400 flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
+                  <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
+                </svg>
+                <p className="text-xs text-red-300">{section.highlight}</p>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -337,7 +236,7 @@ const GUIDE_STEPS = [
       "Open YouTube and sign in to your Google account.",
       'Click on any video you want to include. Below the video, click the "Save" button (bookmark icon).',
       'In the pop-up, click "+ Create new playlist".',
-      "Give your playlist a name (e.g. \"My Music\") and click Create.",
+      'Give your playlist a name (e.g. "My Music") and click Create.',
     ],
   },
   {
@@ -384,7 +283,7 @@ function PlaylistGuide() {
         tabIndex={0}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setOpen((v) => !v); }}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setOpen((v) => !v); }}
         className="w-full flex items-center justify-between px-5 py-4 text-left hover:bg-zinc-800/40 transition-colors cursor-pointer"
       >
         <div className="flex items-center gap-3">
@@ -407,197 +306,99 @@ function PlaylistGuide() {
         </svg>
       </div>
 
-      {open && (
-        <div className="px-5 pb-6 space-y-6 border-t border-zinc-800/60 pt-5">
-          {GUIDE_STEPS.map((section) => (
-            <div key={section.number} className="space-y-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-6 h-6 rounded-md bg-red-600/15 border border-red-500/20 text-red-400 text-xs font-bold flex items-center justify-center flex-shrink-0">
-                  {section.number}
-                </div>
-                <h3 className="text-sm font-semibold text-zinc-200">{section.title}</h3>
+      {/* Always in DOM so crawlers can index the guide content */}
+      <div
+        className="px-5 pb-6 space-y-6 border-t border-zinc-800/60 pt-5"
+        style={{ display: open ? undefined : "none" }}
+      >
+        {GUIDE_STEPS.map((section) => (
+          <div key={section.number} className="space-y-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-6 h-6 rounded-md bg-red-600/15 border border-red-500/20 text-red-400 text-xs font-bold flex items-center justify-center flex-shrink-0">
+                {section.number}
               </div>
-              <ol className="space-y-2 ml-8">
-                {section.steps.map((step, i) => (
-                  <li key={i} className="flex gap-2.5 text-xs text-zinc-400 leading-relaxed">
-                    <span className="text-zinc-600 tabular-nums flex-shrink-0 w-4">{i + 1}.</span>
-                    <span>{step}</span>
-                  </li>
-                ))}
-              </ol>
-              {section.highlight && (
-                <div className="ml-8 flex items-start gap-2 bg-red-500/5 border border-red-500/15 rounded-lg px-3 py-2.5">
-                  <svg className="w-3.5 h-3.5 text-red-400 flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
-                  </svg>
-                  <p className="text-xs text-red-300">{section.highlight}</p>
-                </div>
-              )}
+              <h3 className="text-sm font-semibold text-zinc-200">{section.title}</h3>
             </div>
-          ))}
-        </div>
-      )}
+            <ol className="space-y-2 ml-8">
+              {section.steps.map((step, i) => (
+                <li key={i} className="flex gap-2.5 text-xs text-zinc-400 leading-relaxed">
+                  <span className="text-zinc-600 tabular-nums flex-shrink-0 w-4">{i + 1}.</span>
+                  <span>{step}</span>
+                </li>
+              ))}
+            </ol>
+            {section.highlight && (
+              <div className="ml-8 flex items-start gap-2 bg-red-500/5 border border-red-500/15 rounded-lg px-3 py-2.5">
+                <svg className="w-3.5 h-3.5 text-red-400 flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
+                  <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
+                </svg>
+                <p className="text-xs text-red-300">{section.highlight}</p>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
 
 /* ── Page ────────────────────────────────────────────────────── */
 
-type FormState = "idle" | "submitting" | "polling" | "completed" | "failed";
-
 export default function Home() {
-  const { addToast } = useToast();
-
-  const [input, setInput]     = useState("");
-  const [mode, setMode]       = useState<DownloadMode>("audio");
-  const [bitrate, setBitrate] = useState(320);
-  const [quality, setQuality] = useState(1080);
-
-  const [formState, setFormState] = useState<FormState>("idle");
-  const [jobId, setJobId]         = useState<string | null>(null);
-  const [jobStatus, setJobStatus] = useState<JobStatus | null>(null);
-  const [inputError, setInputError] = useState<string | null>(null);
-
-
-  const prevJobState   = useRef<JobState | null>(null);
-  const intervalRef    = useRef<ReturnType<typeof setInterval> | null>(null);
-  const downloadMeta   = useRef<{ mode: DownloadMode; inputType: InputType; trackCount: number } | null>(null);
-
-  const stopPolling = useCallback(() => {
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
-  }, []);
-
-  const poll = useCallback(
-    async (id: string) => {
-      try {
-        const status = await getJobStatus(id);
-
-        if (prevJobState.current !== status.status) {
-          if (status.status === "active") {
-            addToast({ type: "info", title: "Downloading", message: "FetchTube is processing your request." });
-          }
-          prevJobState.current = status.status;
-        }
-
-        setJobStatus(status);
-
-        if (status.status === "completed") {
-          stopPolling();
-          setFormState("completed");
-          addToast({ type: "success", title: "Ready!", message: "Your file is ready to download." });
-          if (downloadMeta.current) {
-            trackDownloadCompleted({
-              mode:         downloadMeta.current.mode,
-              inputType:    downloadMeta.current.inputType,
-              fileCount:    status.fileCount    ?? 0,
-              failedCount:  status.failedCount  ?? 0,
-              zipSizeBytes: status.fileSizeBytes ?? 0,
-            });
-          }
-        } else if (status.status === "failed") {
-          stopPolling();
-          setFormState("failed");
-          addToast({ type: "error", title: "Failed", message: status.error ?? "Download failed." });
-          if (downloadMeta.current) {
-            trackDownloadFailed({
-              mode:         downloadMeta.current.mode,
-              inputType:    downloadMeta.current.inputType,
-              errorMessage: status.error ?? "unknown",
-            });
-          }
-        }
-      } catch {
-        /* ignore transient fetch errors — keep polling */
-      }
-    },
-    [stopPolling, addToast]
-  );
-
-  useEffect(() => {
-    if (!jobId || formState !== "polling") return;
-    poll(jobId);
-    intervalRef.current = setInterval(() => poll(jobId), 2000);
-    return stopPolling;
-  }, [jobId, formState, poll, stopPolling]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setInputError(null);
-
-    const parsed = parseInput(input);
-    if (!parsed) {
-      setInputError("Enter a valid YouTube URL, video ID, or playlist ID.");
-      return;
-    }
-
-    const inputType: InputType = parsed.playlist ? "playlist" : "ids";
-    const trackCount = parsed.ids?.length ?? 1;
-
-    setFormState("submitting");
-    try {
-      const res = await createDownload({
-        ...parsed,
-        mode,
-        bitrate: mode === "audio" ? bitrate : undefined,
-        quality: mode === "video" ? quality : undefined,
-      });
-      downloadMeta.current = { mode, inputType, trackCount };
-      trackDownloadStarted({
-        mode,
-        inputType,
-        trackCount,
-        bitrate: mode === "audio" ? bitrate : undefined,
-        quality: mode === "video" ? quality : undefined,
-      });
-      prevJobState.current = null;
-      setJobId(res.jobId);
-      setJobStatus(null);
-      setFormState("polling");
-      //addToast({ type: "info", title: "Queued", message: `Job #${res.jobId} added to queue.` });
-    } catch (err) {
-      setFormState("idle");
-      addToast({ type: "error", title: "Error", message: (err as Error).message });
-    }
-  };
-
-  const handleReset = () => {
-    stopPolling();
-    setJobId(null);
-    setJobStatus(null);
-    setFormState("idle");
-    setInput("");
-    setInputError(null);
-    prevJobState.current  = null;
-    downloadMeta.current  = null;
-  };
-
-  const busy     = formState === "submitting" || formState === "polling";
-  const progress = jobStatus?.status === "completed" ? 100 : (jobStatus?.progress ?? 0);
+  const {
+    input, setInput,
+    mode, setMode,
+    bitrate, setBitrate,
+    quality, setQuality,
+    formState,
+    jobId,
+    jobStatus,
+    inputError, setInputError,
+    handleSubmit,
+    handleReset,
+    busy,
+    progress,
+  } = useDownload();
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-50 flex flex-col">
       {/* Ambient glow */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
+      <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
         <div className="absolute -top-48 -left-48 w-96 h-96 rounded-full bg-red-700/10 blur-3xl" />
         <div className="absolute -bottom-48 -right-48 w-96 h-96 rounded-full bg-red-900/10 blur-3xl" />
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] rounded-full bg-red-600/5 blur-3xl" />
       </div>
 
-      <div className="relative flex-1 flex flex-col items-center justify-center px-4 py-16 gap-8">
+      <main className="relative flex-1 flex flex-col items-center justify-center px-4 py-16 gap-8">
 
         {/* Hero */}
         <header className="text-center space-y-4 max-w-lg">
-          <h1 aria-label="FetchTube – Free YouTube Downloader MP3 & MP4">
+          <div role="img" aria-label="FetchTube logo">
             <FetchTubeLogo height="80%" />
+          </div>
+          <h1 className="text-xl font-bold text-zinc-100 tracking-tight">
+            Free YouTube to MP3 &amp; MP4 Downloader
           </h1>
           <p className="text-zinc-400 text-lg leading-relaxed">
             Download any YouTube video or playlist as{" "}
             <span className="text-zinc-300 font-medium">MP3</span> or{" "}
             <span className="text-zinc-300 font-medium">MP4</span> — free, fast, no account needed.
           </p>
+          {/* Capability pills */}
+          <div className="flex flex-wrap justify-center gap-2 pt-1" aria-label="Supported formats">
+            <span className="inline-flex items-center gap-1.5 bg-zinc-800/70 border border-zinc-700/60 rounded-full px-3 py-1 text-xs text-zinc-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-green-500 flex-shrink-0" />
+              MP3 · 128 / 192 / 320 kbps
+            </span>
+            <span className="inline-flex items-center gap-1.5 bg-zinc-800/70 border border-zinc-700/60 rounded-full px-3 py-1 text-xs text-zinc-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 flex-shrink-0" />
+              MP4 · 720p / 1080p / 1440p
+            </span>
+            <span className="inline-flex items-center gap-1.5 bg-zinc-800/70 border border-zinc-700/60 rounded-full px-3 py-1 text-xs text-zinc-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-red-500 flex-shrink-0" />
+              Playlists → ZIP
+            </span>
+          </div>
         </header>
 
         {/* Form card */}
@@ -608,9 +409,7 @@ export default function Home() {
           >
             {/* URL input */}
             <div className="space-y-1.5">
-              <label className="text-sm font-medium text-zinc-300">
-                YouTube URL or ID
-              </label>
+              <label className="text-sm font-medium text-zinc-300">YouTube URL or ID</label>
               <textarea
                 value={input}
                 onChange={(e) => { setInput(e.target.value); setInputError(null); }}
@@ -666,30 +465,44 @@ export default function Home() {
             {/* Quality */}
             <div className="space-y-1.5">
               <label className="text-sm font-medium text-zinc-300">
-                {mode === "audio" ? "Bitrate" : "Quality"}
+                {mode === "audio" ? "Audio quality" : "Video quality"}
               </label>
               {mode === "audio" ? (
-                <ToggleGroup
-                  value={String(bitrate) as "128" | "192" | "320"}
-                  onChange={(v) => setBitrate(Number(v))}
-                  disabled={busy}
-                  options={[
-                    { value: "128", label: "128 kbps" },
-                    { value: "192", label: "192 kbps" },
-                    { value: "320", label: "320 kbps" },
-                  ]}
-                />
+                <>
+                  <ToggleGroup
+                    value={String(bitrate) as "128" | "192" | "320"}
+                    onChange={(v) => setBitrate(Number(v))}
+                    disabled={busy}
+                    options={[
+                      { value: "128", label: "128 kbps" },
+                      { value: "192", label: "192 kbps" },
+                      { value: "320", label: "320 kbps" },
+                    ]}
+                  />
+                  <p className="text-xs text-zinc-600 leading-relaxed">
+                    {bitrate === 128 && "Good for podcasts and speech. Smaller file size."}
+                    {bitrate === 192 && "Balanced quality for everyday music. Recommended."}
+                    {bitrate === 320 && "Best quality for music. Largest file size."}
+                  </p>
+                </>
               ) : (
-                <ToggleGroup
-                  value={String(quality) as "720" | "1080" | "1440"}
-                  onChange={(v) => setQuality(Number(v))}
-                  disabled={busy}
-                  options={[
-                    { value: "720",  label: "720p"  },
-                    { value: "1080", label: "1080p" },
-                    { value: "1440", label: "1440p" },
-                  ]}
-                />
+                <>
+                  <ToggleGroup
+                    value={String(quality) as "720" | "1080" | "1440"}
+                    onChange={(v) => setQuality(Number(v))}
+                    disabled={busy}
+                    options={[
+                      { value: "720",  label: "720p HD"       },
+                      { value: "1080", label: "1080p Full HD" },
+                      { value: "1440", label: "1440p QHD"    },
+                    ]}
+                  />
+                  <p className="text-xs text-zinc-600 leading-relaxed">
+                    {quality === 720  && "Standard HD. Smaller file, plays on any device."}
+                    {quality === 1080 && "Full HD. Best balance of quality and file size. Recommended."}
+                    {quality === 1440 && "Quad HD. Sharpest option; large file size."}
+                  </p>
+                </>
               )}
             </div>
 
@@ -724,18 +537,11 @@ export default function Home() {
           {/* Job status card */}
           {jobId && (
             <div className="mt-3 bg-zinc-900/80 border border-zinc-800 rounded-2xl p-6 shadow-2xl backdrop-blur-sm space-y-4">
-              {/* Header row */}
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm text-zinc-500">Job</span>
-                  <code className="text-sm text-zinc-200 bg-zinc-800 px-2 py-0.5 rounded-md">
-                    #{jobId}
-                  </code>
-                </div>
+                <span className="text-sm font-medium text-zinc-300">Your download</span>
                 <StatusBadge status={jobStatus?.status ?? "waiting"} />
               </div>
 
-              {/* Progress bar */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs text-zinc-500">
                   <span>
@@ -748,7 +554,6 @@ export default function Home() {
                   <span className="tabular-nums">{progress}%</span>
                 </div>
                 <div className="relative h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
-                  {/* Indeterminate shimmer when waiting */}
                   {(formState === "polling" && (jobStatus?.status === "waiting" || !jobStatus)) && (
                     <div className="absolute inset-0 bg-gradient-to-r from-transparent via-zinc-600 to-transparent animate-shimmer" />
                   )}
@@ -789,10 +594,29 @@ export default function Home() {
               {/* Failed actions */}
               {formState === "failed" && (
                 <div className="space-y-3 pt-1">
-                  <p className="text-sm text-red-400 bg-red-500/5 border border-red-500/10 rounded-lg px-3 py-2">
-                    {jobStatus?.error ?? "An unknown error occurred."}
-                  </p>
-
+                  <div className="bg-red-500/5 border border-red-500/15 rounded-xl px-4 py-3 space-y-2">
+                    <p className="text-sm text-red-400">
+                      {jobStatus?.error ?? "An unknown error occurred."}
+                    </p>
+                    {jobStatus?.errorCode === "VIDEO_PRIVATE" && (
+                      <p className="text-xs text-zinc-500">The video is set to private on YouTube. Only public videos can be downloaded.</p>
+                    )}
+                    {jobStatus?.errorCode === "AGE_RESTRICTED" && (
+                      <p className="text-xs text-zinc-500">Age-restricted videos require a YouTube account to view and cannot be downloaded here.</p>
+                    )}
+                    {jobStatus?.errorCode === "VIDEO_UNAVAILABLE" && (
+                      <p className="text-xs text-zinc-500">The video may have been removed or is unavailable in this region.</p>
+                    )}
+                    {jobStatus?.errorCode === "RATE_LIMITED" && (
+                      <p className="text-xs text-zinc-500">YouTube is temporarily rate-limiting our server. Please wait a minute and try again.</p>
+                    )}
+                    {jobStatus?.errorCode === "BOT_DETECTION" && (
+                      <p className="text-xs text-zinc-500">YouTube flagged this request. Try again in a moment — this usually clears on its own.</p>
+                    )}
+                    {(!jobStatus?.errorCode || jobStatus.errorCode === "UNKNOWN") && (
+                      <p className="text-xs text-zinc-500">If this keeps happening, the video may not be publicly accessible. Try a different video or check the URL.</p>
+                    )}
+                  </div>
                   <button
                     onClick={handleReset}
                     className="w-full py-2.5 rounded-xl text-sm text-zinc-400
@@ -814,9 +638,9 @@ export default function Home() {
             </p>
             <div className="grid grid-cols-3 gap-3">
               {[
-                { step: "1", title: "Paste URL", desc: "Video, playlist, or bare ID" },
-                { step: "2", title: "Choose format", desc: "MP3 audio or MP4 video" },
-                { step: "3", title: "Download", desc: "Single file or full ZIP" },
+                { step: "1", title: "Paste URL",      desc: "Video, playlist, or bare ID" },
+                { step: "2", title: "Choose format",  desc: "MP3 audio or MP4 video" },
+                { step: "3", title: "Download",       desc: "Single file or full ZIP" },
               ].map((s) => (
                 <div
                   key={s.step}
@@ -838,19 +662,59 @@ export default function Home() {
           <VideoGuide />
           <PlaylistGuide />
         </div>
-      </div>
 
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD_APP) }}
-      />
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD_FAQ) }}
-      />
+        {/* Internal navigation — links to dedicated guides */}
+        <nav aria-label="FetchTube guides" className="w-full max-w-lg">
+          <p className="text-xs text-zinc-600 text-center mb-3 uppercase tracking-widest font-medium">
+            Detailed guides
+          </p>
+          <div className="grid grid-cols-3 gap-3">
+            {[
+              { to: "/youtube-to-mp3",              label: "YouTube to MP3",      desc: "Audio quality explained" },
+              { to: "/youtube-to-mp4",              label: "YouTube to MP4",      desc: "Resolution options" },
+              { to: "/youtube-playlist-downloader", label: "Playlist downloader", desc: "ZIP bulk download" },
+            ].map((link) => (
+              <a
+                key={link.to}
+                href={link.to}
+                className="bg-zinc-900/50 border border-zinc-800/50 hover:border-zinc-700 rounded-xl p-3.5 text-center space-y-1 transition-colors"
+              >
+                <span className="text-xs font-semibold text-zinc-300 block">{link.label}</span>
+                <span className="text-xs text-zinc-600 block">{link.desc}</span>
+              </a>
+            ))}
+          </div>
+        </nav>
+
+        {/* FAQ */}
+        <section aria-labelledby="faq-heading" className="w-full max-w-lg">
+          <p id="faq-heading" className="text-xs text-zinc-600 text-center mb-4 uppercase tracking-widest font-medium">
+            Frequently asked questions
+          </p>
+          <div className="space-y-2">
+            {JSON_LD_FAQ.mainEntity.map((item, i) => (
+              <FaqItem key={i} question={item.name} answer={item.acceptedAnswer.text} />
+            ))}
+          </div>
+        </section>
+      </main>
+
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD_WEBSITE) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD_APP) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD_FAQ) }} />
 
       <footer className="relative text-center py-8 text-xs text-zinc-600 border-t border-zinc-900 space-y-2">
         <p>Only download content you have the rights to use.</p>
+        <nav aria-label="Footer navigation">
+          <ul className="flex flex-wrap justify-center gap-x-4 gap-y-1 mb-2">
+            <li><a href="/youtube-to-mp3" className="hover:text-zinc-400 transition-colors">YouTube to MP3</a></li>
+            <li><a href="/youtube-to-mp4" className="hover:text-zinc-400 transition-colors">YouTube to MP4</a></li>
+            <li><a href="/youtube-playlist-downloader" className="hover:text-zinc-400 transition-colors">Playlist Downloader</a></li>
+            <li><a href="/privacy-policy" className="hover:text-zinc-400 transition-colors">Privacy Policy</a></li>
+            <li><a href="/terms-of-service" className="hover:text-zinc-400 transition-colors">Terms of Service</a></li>
+            <li><a href="/bs" className="hover:text-zinc-400 transition-colors" hrefLang="bs">Bosanski</a></li>
+          </ul>
+        </nav>
         <p>
           Created by{" "}
           <span className="text-zinc-400 font-medium">{import.meta.env.VITE_CREATED_BY}</span>

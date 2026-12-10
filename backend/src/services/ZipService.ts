@@ -15,6 +15,30 @@ export function ensureStorageDir(): void {
   fs.mkdirSync(STORAGE_DIR, { recursive: true });
 }
 
+// Delete files older than ttlMs that were orphaned by a previous server restart.
+// setTimeout-based cleanup is lost on restart, so this catches stragglers.
+export function cleanupOldFiles(ttlMs = 3_600_000): void {
+  const cutoff = Date.now() - ttlMs;
+  let dir: string[];
+  try {
+    dir = fs.readdirSync(STORAGE_DIR);
+  } catch {
+    return;
+  }
+  for (const name of dir) {
+    if (!name.endsWith('.mp3') && !name.endsWith('.mp4') && !name.endsWith('.zip')) continue;
+    const full = path.join(STORAGE_DIR, name);
+    try {
+      const { mtimeMs } = fs.statSync(full);
+      if (mtimeMs < cutoff) {
+        fs.rm(full, { force: true }, () => { log.info({ file: name }, 'startup cleanup: deleted old file'); });
+      }
+    } catch {
+      // File may have already been removed by another process
+    }
+  }
+}
+
 export function getZipPath(jobId: string): string {
   return path.join(STORAGE_DIR, `${jobId}.zip`);
 }

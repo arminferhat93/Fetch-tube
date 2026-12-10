@@ -1,6 +1,7 @@
 import { Worker } from 'bullmq';
 import { redisConnection } from '../queues/download.queue';
 import { processDownloadJob } from '../services/DownloadService';
+import { ensureStorageDir, cleanupOldFiles } from '../services/ZipService';
 import { logger } from '../lib/logger';
 import type { DownloadJobData, DownloadJobResult } from '../types/index';
 
@@ -36,5 +37,10 @@ export function startDownloadWorker(): Worker<DownloadJobData, DownloadJobResult
   });
 
   log.info({ concurrency: WORKER_CONCURRENCY }, 'worker started');
+
+  // Clean up files older than 1 h that were left behind by a previous restart
+  ensureStorageDir();
+  cleanupOldFiles();
+
   return worker;
 }

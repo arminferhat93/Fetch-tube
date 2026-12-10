@@ -5,19 +5,42 @@ import cors from 'cors';
 import helmet from 'helmet';
 import pinoHttp from 'pino-http';
 import http from 'http';
-import swaggerUi from 'swagger-ui-express';
-import yaml from 'js-yaml';
-import fs from 'fs';
 import { logger } from './src/lib/logger';
 import downloadRoutes from './src/routes/download.routes';
 import { startDownloadWorker } from './src/jobs/DownloadWorker';
 
 const app = express();
+const isProd = process.env.NODE_ENV === 'production';
 
-// Security headers — CSP off because Swagger UI uses inline scripts
-app.use(helmet({ contentSecurityPolicy: false }));
+// Trust exactly one proxy hop (Nginx).
+// Without this, req.ip is always Nginx's internal IP and all users share
+// one rate-limit bucket instead of being tracked individually.
+app.set('trust proxy', 1);
 
-// CORS — restrict to a known origin in production via CORS_ORIGIN env var
+// Security headers.
+// CSP is off in development because Swagger UI uses inline scripts.
+// In production, Swagger is not mounted, so full CSP is safe.
+app.use(helmet({
+  contentSecurityPolicy: isProd ? {
+    useDefaults: false,
+    directives: {
+      defaultSrc:   ["'self'"],
+      scriptSrc:    ["'self'"],
+      styleSrc:     ["'self'", "'unsafe-inline'"],
+      imgSrc:       ["'self'", "data:", "https:"],
+      connectSrc:   ["'self'"],
+      fontSrc:      ["'self'", "https://fonts.gstatic.com"],
+      objectSrc:    ["'none'"],
+      mediaSrc:     ["'self'"],
+      frameSrc:     ["'none'"],
+      baseUri:      ["'self'"],
+      formAction:   ["'self'"],
+    },
+  } : false,
+}));
+
+// CORS — restrict to a known origin in production via CORS_ORIGIN env var.
+// Default '*' is acceptable locally; set CORS_ORIGIN=https://fetch-tube.com in production.
 const corsOrigin = process.env.CORS_ORIGIN ?? '*';
 app.use(cors({ origin: corsOrigin }));
 
@@ -38,19 +61,23 @@ app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Tell all crawlers to stay away — this is a private tool, not a public website
-app.get('/robots.txt', (_req, res) => {
-  res.type('text/plain').send('User-agent: *\nDisallow: /\n');
-});
-
-// Swagger UI
-const swaggerDoc = yaml.load(
-  fs.readFileSync(path.join(__dirname, 'swagger.yaml'), 'utf8'),
-) as object;
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDoc));
-
 // API routes (rate limiters applied per-route inside the router)
 app.use('/api', downloadRoutes);
+
+// Swagger UI — development and staging only; never expose in production
+if (!isProd) {
+  // Dynamic require so the YAML file and swagger-ui deps are only loaded in dev
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const yaml         = require('js-yaml') as typeof import('js-yaml');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const swaggerUi    = require('swagger-ui-express') as typeof import('swagger-ui-express');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const fs           = require('fs') as typeof import('fs');
+  const swaggerDoc   = yaml.load(
+    fs.readFileSync(path.join(__dirname, 'swagger.yaml'), 'utf8'),
+  ) as object;
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDoc));
+}
 
 // 404
 app.use((_req, _res, next) => {
@@ -60,7 +87,8 @@ app.use((_req, _res, next) => {
 // Error handler — always JSON
 app.use((err: { status?: number; statusCode?: number; message?: string }, _req: Request, res: Response, _next: NextFunction) => {
   const status = err.status ?? err.statusCode ?? 500;
-  res.status(status).json({ error: err.message ?? 'Internal server error' });
+  const message = isProd && status >= 500 ? 'Internal server error' : (err.message ?? 'Internal server error');
+  res.status(status).json({ error: message });
 });
 
 // Background worker (shares process with the HTTP server)

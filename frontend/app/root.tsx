@@ -5,11 +5,13 @@ import {
   Outlet,
   Scripts,
   ScrollRestoration,
+  useLocation,
 } from "react-router";
 
 import type { Route } from "./+types/root";
 import "./app.css";
 import { ToastProvider } from "~/components/Toast";
+import { LanguageBanner } from "~/components/LanguageBanner";
 
 export const links: Route.LinksFunction = () => [
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
@@ -22,15 +24,20 @@ export const links: Route.LinksFunction = () => [
   { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
 ];
 
-const GA_ID = import.meta.env.VITE_GA_MEASUREMENT_ID as string | undefined;
+const GA_ID  = import.meta.env.VITE_GA_MEASUREMENT_ID  as string | undefined;
+const GSC_ID = import.meta.env.VITE_GOOGLE_SITE_VERIFICATION as string | undefined;
 
 export function Layout({ children }: { children: React.ReactNode }) {
+  const { pathname } = useLocation();
+  const lang = pathname.startsWith("/bs") ? "bs" : "en";
+
   return (
-    <html lang="en">
+    <html lang={lang} suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="theme-color" content="#09090b" />
+        {GSC_ID && <meta name="google-site-verification" content={GSC_ID} />}
         <Meta />
         <Links />
         {GA_ID && (
@@ -44,7 +51,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </>
         )}
       </head>
-      <body>
+      <body suppressHydrationWarning>
         {children}
         <ScrollRestoration />
         <Scripts />
@@ -57,6 +64,7 @@ export default function App() {
   return (
     <ToastProvider>
       <Outlet />
+      <LanguageBanner />
     </ToastProvider>
   );
 }

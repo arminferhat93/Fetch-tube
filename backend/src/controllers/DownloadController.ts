@@ -1,14 +1,26 @@
 import fs from 'fs';
+import path from 'path';
+import { randomUUID } from 'crypto';
 import type { Request, Response } from 'express';
 import { downloadQueue } from '../queues/download.queue';
 import { ensureStorageDir, scheduleCleanup } from '../services/ZipService';
 import { logger } from '../lib/logger';
-import type { CreateDownloadRequest, DownloadJobResult } from '../types/index';
+import { validateCreateDownload } from '../lib/validate';
+import type { DownloadJobResult } from '../types/index';
 
 const log = logger.child({ component: 'controller' });
 
+const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR ?? '/tmp/downloads');
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function isValidJobId(id: string): boolean {
-  return /^[\w-]{1,64}$/.test(id);
+  return UUID_RE.test(id);
+}
+
+// Ensure the file path is within STORAGE_DIR to block path traversal.
+function isWithinStorageDir(filePath: string): boolean {
+  const resolved = path.resolve(filePath);
+  return resolved.startsWith(STORAGE_DIR + path.sep);
 }
 
 // HTTP headers are ASCII-only. Use RFC 5987 to send a UTF-8 filename alongside
@@ -20,22 +32,29 @@ function contentDisposition(filename: string): string {
 }
 
 export async function createDownload(req: Request, res: Response): Promise<void> {
-  const body = req.body as CreateDownloadRequest;
+  const body = req.body as Record<string, unknown>;
 
-  if (!body.ids?.length && !body.playlist) {
-    res.status(400).json({ error: 'Provide at least one id in ids[] or a playlist ID' });
+  const error = validateCreateDownload(body);
+  if (error) {
+    res.status(400).json({ error });
     return;
   }
 
-  const job = await downloadQueue.add('download', {
-    ids:      body.ids      ?? [],
-    playlist: body.playlist ?? undefined,
-    mode:     body.mode     ?? 'audio',
-    bitrate:  body.bitrate,
-    quality:  body.quality,
-  });
+  const ids      = Array.isArray(body.ids)            ? (body.ids as string[]).map(s => s.trim()) : [];
+  const playlist = typeof body.playlist === 'string'  ? body.playlist.trim()                      : undefined;
+  const mode     = (body.mode as 'audio' | 'video')   ?? 'audio';
+  const bitrate  = typeof body.bitrate === 'number'   ? body.bitrate                              : undefined;
+  const quality  = typeof body.quality === 'number'   ? body.quality                              : undefined;
 
-  log.info({ jobId: job.id, mode: body.mode ?? 'audio', ids: body.ids?.length ?? 0, playlist: body.playlist ?? null }, 'job queued');
+  const job = await downloadQueue.add('download', {
+    ids,
+    playlist,
+    mode,
+    bitrate,
+    quality,
+  }, { jobId: randomUUID() });
+
+  log.info({ jobId: job.id, mode, ids: ids.length, playlist: playlist ?? null }, 'job queued');
   res.status(202).json({ jobId: job.id, status: 'processing' });
 }
 
@@ -94,6 +113,14 @@ export async function downloadFile(req: Request, res: Response): Promise<void> {
   }
 
   const { filePath, filename, isZip } = rv;
+
+  // Guard against path traversal via tampered Redis job data.
+  if (!isWithinStorageDir(filePath)) {
+    log.warn({ jobId, filePath }, 'path traversal blocked on file download');
+    res.status(403).json({ error: 'Invalid file path' });
+    return;
+  }
+
   const stat        = fs.statSync(filePath);
   const contentType = isZip
     ? 'application/zip'
@@ -105,6 +132,7 @@ export async function downloadFile(req: Request, res: Response): Promise<void> {
   res.setHeader('Content-Disposition', contentDisposition(filename));
   res.setHeader('Content-Length', stat.size);
 
+  ensureStorageDir();
   const fileStream = fs.createReadStream(filePath);
   fileStream.pipe(res);
 
@@ -116,27 +144,4 @@ export async function downloadFile(req: Request, res: Response): Promise<void> {
     log.error({ jobId, err: err.message }, 'file stream error');
     if (!res.headersSent) res.status(500).json({ error: 'Failed to stream file' });
   });
-}
-
-export async function uploadCookies(req: Request, res: Response): Promise<void> {
-  const cookiesFile = process.env.COOKIES_FILE;
-  if (!cookiesFile) {
-    res.status(503).json({ error: 'Server is not configured for cookies (COOKIES_FILE not set).' });
-    return;
-  }
-
-  const content = req.body as string;
-  if (typeof content !== 'string' || !content.trim()) {
-    res.status(400).json({ error: 'Request body must be non-empty cookies file content.' });
-    return;
-  }
-
-  try {
-    fs.writeFileSync(cookiesFile, content, 'utf-8');
-    log.info({ cookiesFile }, 'cookies file updated via API');
-    res.json({ ok: true });
-  } catch (err) {
-    log.error({ err: (err as Error).message }, 'failed to write cookies file');
-    res.status(500).json({ error: 'Failed to write cookies file — check COOKIES_HOST_PATH is set on the server.' });
-  }
 }

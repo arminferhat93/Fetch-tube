@@ -1,4 +1,7 @@
 User-agent: *
 Allow: /
 
+# Block backend API — JSON endpoints, not intended for indexing
+Disallow: /api/
+
 Sitemap: https://fetch-tube.com/sitemap.xml

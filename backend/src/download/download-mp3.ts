@@ -4,21 +4,55 @@ import path from 'path';
 import { PassThrough } from 'stream';
 import type { Readable } from 'stream';
 import type { DownloadOptions } from '../types/index';
+import { isValidVideoId, isValidPlaylistId, isAllowedYouTubeUrl } from '../lib/validate';
+
+// ── Error classification ──────────────────────────────────────────────────────
 
 function classifyStderr(stderr: string, exitCode: number): { errorCode: string; message: string } {
-  if (/Sign in to confirm you.re not a bot|Use --cookies|bot.?detection/i.test(stderr)) {
-    return { errorCode: 'AUTH_REQUIRED', message: 'YouTube requires authentication — cookies are missing or expired.' };
-  }
+  // Genuine account authentication (private / membership-only content)
   if (/This video is private/i.test(stderr)) {
-    return { errorCode: 'PRIVATE_VIDEO', message: 'This video is private and cannot be downloaded.' };
+    return { errorCode: 'VIDEO_PRIVATE', message: 'This video is private and cannot be downloaded.' };
   }
   if (/age.?restrict/i.test(stderr)) {
     return { errorCode: 'AGE_RESTRICTED', message: 'This video is age-restricted — valid cookies are required.' };
   }
-  if (/Video unavailable|This video (?:is not available|has been removed|was removed)/i.test(stderr)) {
+  if (/members.?only|membership.?required/i.test(stderr)) {
+    return { errorCode: 'AUTH_REQUIRED', message: 'This video requires a YouTube channel membership.' };
+  }
+  // yt-dlp explicitly asks for cookies — means content requires auth
+  if (/Use --cookies/i.test(stderr)) {
+    return { errorCode: 'AUTH_REQUIRED', message: 'YouTube requires authentication — cookies are missing or expired.' };
+  }
+
+  // Bot/IP detection (IP reputation or missing PO token — not necessarily a cookie problem)
+  if (/Sign in to confirm you.re not a bot|bot.?detection/i.test(stderr)) {
+    return { errorCode: 'BOT_DETECTION', message: 'YouTube bot detection triggered. This may be an IP reputation issue or a missing PO token.' };
+  }
+
+  // PO token provider errors
+  if (/pot.?provider|po.?token|BgUtils/i.test(stderr)) {
+    return { errorCode: 'PO_TOKEN_ERROR', message: 'PO token provider returned an error.' };
+  }
+
+  // HTTP-level errors
+  if (/HTTP Error 403|403.?Forbidden/i.test(stderr)) {
+    return { errorCode: 'HTTP_403', message: 'YouTube returned 403 Forbidden — the server IP may be blocked.' };
+  }
+  if (/HTTP Error 429|Too Many Requests|rate.?limit/i.test(stderr)) {
+    return { errorCode: 'RATE_LIMITED', message: 'YouTube rate limit exceeded. Try again in a few minutes.' };
+  }
+
+  // Network / connectivity
+  if (/Unable to connect|Connection refused|Network(?:Error| is unreachable)|URLError|socket/i.test(stderr)) {
+    return { errorCode: 'NETWORK_ERROR', message: 'Network error while connecting to YouTube.' };
+  }
+
+  // Video availability
+  if (/Video unavailable|This video (?:is not available|is unavailable|has been removed|was removed)/i.test(stderr)) {
     return { errorCode: 'VIDEO_UNAVAILABLE', message: 'This video is unavailable or has been removed.' };
   }
-  return { errorCode: 'UNKNOWN', message: `yt-dlp exited ${exitCode}` };
+
+  return { errorCode: 'UNKNOWN', message: `yt-dlp exited with code ${exitCode}` };
 }
 
 function ytdlpError(stderr: string, exitCode: number): Error {
@@ -27,18 +61,26 @@ function ytdlpError(stderr: string, exitCode: number): Error {
   return new Error(`[${errorCode}] ${message}`);
 }
 
+// ── Types ─────────────────────────────────────────────────────────────────────
+
 export type ProgressCallback = (pct: number) => void;
 
-function buildAuthArgs(cookies?: string): string[] {
-  if (cookies) return ['--cookies', cookies];
-  return [];
-}
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
+// Converts a bare video ID to a YouTube URL.
+// Rejects non-YouTube URLs to prevent SSRF via yt-dlp.
+// At the API layer, only bare 11-char video IDs are accepted, so the URL
+// branch here is defense-in-depth for internal callers.
 export function toUrl(idOrUrl: string): string | null {
   const trimmed = idOrUrl.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
-  return `https://www.youtube.com/watch?v=${trimmed}`;
+  if (trimmed.includes('://')) {
+    return isAllowedYouTubeUrl(trimmed) ? trimmed : null;
+  }
+  if (isValidVideoId(trimmed)) {
+    return `https://www.youtube.com/watch?v=${trimmed}`;
+  }
+  return null;
 }
 
 export async function checkBinaries(): Promise<void> {
@@ -58,27 +100,37 @@ function checkBinary(bin: string, versionFlag = '--version'): Promise<boolean> {
   });
 }
 
-// android client bypasses bot-detection without needing authentication.
-const EXTRACTOR_ARGS: string[] = ['--extractor-args=youtube:player_client=android,web'];
+// PO token provider args — only added when PO_TOKEN_PROVIDER_URL is configured.
+// The bgutil-ytdlp-pot-provider HTTP server must be reachable at that URL.
+function buildPotArgs(): string[] {
+  const potUrl = process.env.PO_TOKEN_PROVIDER_URL;
+  if (!potUrl) return [];
+  return ['--extractor-args', `youtubepot-bgutilhttp:base_url=${potUrl}`];
+}
+
+function buildAuthArgs(cookies?: string): string[] {
+  if (cookies) return ['--cookies', cookies];
+  return [];
+}
 
 function buildFormatArgs(opts: DownloadOptions): string[] {
+  const pot = buildPotArgs();
   if (opts.mode === 'video') {
     const quality = opts.quality ?? 1080;
     return [
-      ...EXTRACTOR_ARGS,
+      ...pot,
       '-f', `bestvideo[height<=${quality}][ext=mp4]+bestaudio[ext=m4a]/best[height<=${quality}]`,
       '--merge-output-format', 'mp4',
     ];
   }
   const bitrate = opts.bitrate ?? 192;
-  return [...EXTRACTOR_ARGS, '-x', '--audio-format', 'mp3', '--audio-quality', `${bitrate}K`];
+  return [...pot, '-x', '--audio-format', 'mp3', '--audio-quality', `${bitrate}K`];
 }
 
 // Attaches a stderr listener that parses yt-dlp's "[download] X%" progress lines.
 function watchProgress(stderr: NodeJS.ReadableStream, onProgress: ProgressCallback): void {
   stderr.on('data', (chunk: Buffer) => {
     const text = chunk.toString();
-    // yt-dlp uses \r to overwrite the same line; grab the last percentage in the chunk.
     const matches = [...text.matchAll(/\[download\]\s+([\d.]+)%/g)];
     if (matches.length > 0) {
       const pct = Math.round(parseFloat(matches[matches.length - 1][1]));
@@ -87,9 +139,11 @@ function watchProgress(stderr: NodeJS.ReadableStream, onProgress: ProgressCallba
   });
 }
 
+// ── Public API ────────────────────────────────────────────────────────────────
+
 export function getVideoFilename(url: string, opts: DownloadOptions): Promise<string> {
   const ext = opts.mode === 'audio' ? 'mp3' : 'mp4';
-  const args = [url, ...EXTRACTOR_ARGS, '--print', `%(title)s.${ext}`, '--no-download', '--no-warnings'];
+  const args = [url, ...buildPotArgs(), '--print', `%(title)s.${ext}`, '--no-download', '--no-warnings'];
   args.push(...buildAuthArgs(opts.cookies));
   return new Promise((resolve, reject) => {
     const p = spawn('yt-dlp', args);
@@ -167,9 +221,12 @@ export function downloadToFile(url: string, opts: DownloadOptions, outPath: stri
 }
 
 export function getPlaylistIds(playlistId: string, cookies?: string): Promise<string[]> {
+  if (!isValidPlaylistId(playlistId)) {
+    return Promise.reject(new Error('[INVALID_INPUT] Invalid playlist ID'));
+  }
   const args = [
     `https://www.youtube.com/playlist?list=${playlistId}`,
-    ...EXTRACTOR_ARGS, '--flat-playlist', '--print', 'id', '--no-warnings',
+    ...buildPotArgs(), '--flat-playlist', '--print', 'id', '--no-warnings',
   ];
   args.push(...buildAuthArgs(cookies));
   return new Promise((resolve, reject) => {
@@ -187,9 +244,10 @@ export function getPlaylistIds(playlistId: string, cookies?: string): Promise<st
 }
 
 export function getPlaylistTitle(playlistId: string, cookies?: string): Promise<string | null> {
+  if (!isValidPlaylistId(playlistId)) return Promise.resolve(null);
   const args = [
     `https://www.youtube.com/playlist?list=${playlistId}`,
-    ...EXTRACTOR_ARGS, '--print', 'playlist_title',
+    ...buildPotArgs(), '--print', 'playlist_title',
     '--playlist-items', '1',
     '--no-warnings',
   ];

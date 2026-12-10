@@ -7,10 +7,17 @@ RUN npm ci --omit=dev
 # ── runtime ───────────────────────────────────────
 FROM node:22-alpine
 
-# ffmpeg: audio transcoding   yt-dlp: YouTube download engine (pip for latest version)
+# ffmpeg: audio/video transcoding
+# yt-dlp + bgutil-ytdlp-pot-provider: YouTube download engine + PO token support
 RUN apk add --no-cache ffmpeg python3 py3-pip && \
     python3 -m venv /opt/yt-dlp && \
-    /opt/yt-dlp/bin/pip install --no-cache-dir yt-dlp
+    /opt/yt-dlp/bin/pip install --no-cache-dir yt-dlp bgutil-ytdlp-pot-provider
+
+# Tell yt-dlp to use Node.js for JS challenge solving.
+# Node 22 is available in this image; without this yt-dlp defaults to Deno (not installed).
+RUN mkdir -p /root/.config/yt-dlp && \
+    printf -- '--js-runtimes node\n' > /root/.config/yt-dlp/config
+
 ENV PATH="/opt/yt-dlp/bin:$PATH"
 
 WORKDIR /app

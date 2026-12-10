@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { createDownload, getDownloadStatus, downloadFile, uploadCookies } from '../controllers/DownloadController';
+import { createDownload, getDownloadStatus, downloadFile } from '../controllers/DownloadController';
 import { createJobLimiter, statusLimiter, fileLimiter } from '../lib/rateLimiters';
 
 const router = Router();

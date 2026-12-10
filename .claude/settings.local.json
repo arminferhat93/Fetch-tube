@@ -14,7 +14,13 @@
       "Bash(lsof -i :4000 -sTCP:LISTEN)",
       "Bash(node *)",
       "Bash(npx tsc *)",
-      "Bash(chmod +x *)"
+      "Bash(chmod +x *)",
+      "WebFetch(domain:github.com)",
+      "Bash(python3 -c \"import sys,json; print\\(json.load\\(sys.stdin\\)\\)\")",
+      "WebFetch(domain:fetch-tube.com)",
+      "Bash(npm test *)",
+      "WebSearch",
+      "Bash(git *)"
     ]
   }
 }

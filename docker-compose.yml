@@ -11,6 +11,14 @@ services:
       timeout: 3s
       retries: 5
 
+  # Generates YouTube PO tokens using bgutil.js.
+  # Only reachable within the Docker network — not exposed to the host.
+  bgutil-pot-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    restart: unless-stopped
+    # Port 4416 is intentionally not published to the host.
+    # The backend reaches it via the internal service hostname.
+
   backend:
     build:
       context: ./backend
@@ -26,14 +34,21 @@ services:
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-3}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DEV_KEEP_FILES: ${DEV_KEEP_FILES:-false}
+      # PO token provider — required for yt-dlp to generate valid YouTube PO tokens
+      PO_TOKEN_PROVIDER_URL: "http://bgutil-pot-provider:4416"
+      # Cookies are optional. Set COOKIES_HOST_PATH in .env to pass authenticated cookies
+      # for private / age-restricted content. Leave unset for ordinary public videos.
       COOKIES_FILE: /app/cookies.txt
     depends_on:
       redis:
         condition: service_healthy
+      bgutil-pot-provider:
+        condition: service_started
     volumes:
       - ./backend:/app
       - /app/node_modules
       - downloads_data:/tmp/downloads
+      - ytdlp_cache:/root/.cache/yt-dlp
       - ${COOKIES_HOST_PATH:-/dev/null}:/app/cookies.txt
 
   frontend:
@@ -60,3 +75,4 @@ services:
 volumes:
   redis_data:
   downloads_data:
+  ytdlp_cache:
