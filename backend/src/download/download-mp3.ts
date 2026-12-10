@@ -19,14 +19,12 @@ function classifyStderr(stderr: string, exitCode: number): { errorCode: string; 
   if (/members.?only|membership.?required/i.test(stderr)) {
     return { errorCode: 'AUTH_REQUIRED', message: 'This video requires a YouTube channel membership.' };
   }
-  // yt-dlp explicitly asks for cookies — means content requires auth
-  if (/Use --cookies/i.test(stderr)) {
-    return { errorCode: 'AUTH_REQUIRED', message: 'YouTube requires authentication — cookies are missing or expired.' };
-  }
-
-  // Bot/IP detection (IP reputation or missing PO token — not necessarily a cookie problem)
-  if (/Sign in to confirm you.re not a bot|bot.?detection/i.test(stderr)) {
-    return { errorCode: 'BOT_DETECTION', message: 'YouTube bot detection triggered. This may be an IP reputation issue or a missing PO token.' };
+  // Bot/IP detection and cookie prompts.
+  // "Use --cookies" does NOT mean the content requires authentication — YouTube
+  // emits it when it bot-detects the request or when cookies are stale.
+  // Genuine auth requirements (private/age-restricted/membership) are caught above.
+  if (/Sign in to confirm you.re not a bot|bot.?detection|Use --cookies/i.test(stderr)) {
+    return { errorCode: 'BOT_DETECTION', message: 'YouTube is blocking this request. This is likely an IP or PO token issue, not a missing account. Try again shortly.' };
   }
 
   // PO token provider errors
@@ -101,11 +99,16 @@ function checkBinary(bin: string, versionFlag = '--version'): Promise<boolean> {
 }
 
 // PO token provider args — only added when PO_TOKEN_PROVIDER_URL is configured.
-// The bgutil-ytdlp-pot-provider HTTP server must be reachable at that URL.
+// mweb is the player client bgutil is designed for: it reliably obtains PO tokens
+// on datacenter IPs without triggering YouTube's bot-detection as aggressively as
+// the default web/android clients do.
 function buildPotArgs(): string[] {
   const potUrl = process.env.PO_TOKEN_PROVIDER_URL;
   if (!potUrl) return [];
-  return ['--extractor-args', `youtubepot-bgutilhttp:base_url=${potUrl}`];
+  return [
+    '--extractor-args', 'youtube:player_client=mweb',
+    '--extractor-args', `youtubepot-bgutilhttp:base_url=${potUrl}`,
+  ];
 }
 
 function buildAuthArgs(cookies?: string): string[] {

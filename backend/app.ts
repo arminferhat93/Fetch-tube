@@ -97,4 +97,24 @@ startDownloadWorker();
 const port = Number(process.env.PORT ?? 4000);
 http.createServer(app).listen(port, () => {
   logger.info({ port }, 'server listening');
+  checkBgutil();
 });
+
+function checkBgutil(): void {
+  const url = process.env.PO_TOKEN_PROVIDER_URL;
+  if (!url) {
+    logger.warn('PO_TOKEN_PROVIDER_URL not set — yt-dlp will run without PO token support');
+    return;
+  }
+  const req = http.get(url, (res) => {
+    res.resume();
+    logger.info({ url, status: res.statusCode }, 'bgutil PO token provider reachable');
+  });
+  req.setTimeout(5000, () => {
+    req.destroy();
+    logger.warn({ url }, 'bgutil PO token provider did not respond within 5 s — downloads may be degraded');
+  });
+  req.on('error', (err) => {
+    logger.warn({ url, err: err.message }, 'bgutil PO token provider unreachable at startup — downloads may be degraded');
+  });
+}

@@ -12,7 +12,7 @@ const SITE_URL = (import.meta.env.VITE_SITE_URL as string | undefined)?.replace(
 const BASE     = SITE_URL || "https://fetch-tube.com";
 
 const SEO_TITLE       = "FetchTube – Free YouTube Downloader | MP3 & MP4";
-const SEO_DESCRIPTION = "Download any YouTube video or playlist as MP3 or MP4 for free. No registration, no limits. Single videos download instantly — playlists come as a ZIP archive.";
+const SEO_DESCRIPTION = "Free YouTube to MP3 & MP4 converter. Download any video or playlist — no account, no limits, no software.";
 const SEO_IMAGE       = `${BASE}/fetch_tube.png`;
 const SEO_KEYWORDS    = "youtube downloader, youtube to mp3, youtube to mp4, download youtube video, download youtube playlist, free youtube downloader, online youtube converter, mp3 downloader, mp4 downloader, fetchtube";
 
