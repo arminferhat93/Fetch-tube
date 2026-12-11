@@ -52,6 +52,22 @@ export async function acquireYtSlot(jobId: string): Promise<boolean> {
   }
 }
 
+// Clears all semaphore state. Called on worker startup to discard slots from
+// jobs that were killed when the previous container exited — those jobs are
+// gone and their slots will never be released normally.
+export async function resetSemaphore(): Promise<void> {
+  try {
+    const r = getRedis();
+    const slotKeys = await r.keys('yt:sem:slot:*');
+    const pipeline = r.pipeline();
+    pipeline.set(COUNTER_KEY, '0');
+    for (const k of slotKeys) pipeline.del(k);
+    await pipeline.exec();
+  } catch {
+    // Ignore — semaphore will self-correct via slot TTL if Redis is unavailable.
+  }
+}
+
 // Atomically releases the slot only if the per-job slot key still exists.
 // Guards against double-decrement when the TTL expires before the job finishes.
 export async function releaseYtSlot(jobId: string): Promise<void> {

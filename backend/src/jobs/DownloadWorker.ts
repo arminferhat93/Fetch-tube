@@ -5,7 +5,7 @@ import { ensureStorageDir, cleanupOldFiles } from '../services/ZipService';
 import { logger } from '../lib/logger';
 import { isPermanentError } from '../download/download-mp3';
 import { isCircuitOpen, recordBotDetection } from '../lib/ytCircuitBreaker';
-import { acquireYtSlot, releaseYtSlot } from '../lib/ytSemaphore';
+import { acquireYtSlot, releaseYtSlot, resetSemaphore } from '../lib/ytSemaphore';
 import { getProxy, banProxy } from '../lib/ytProxyPool';
 import type { DownloadJobData, DownloadJobResult } from '../types/index';
 
@@ -104,6 +104,10 @@ export function startDownloadWorker(): Worker<DownloadJobData, DownloadJobResult
   });
 
   log.info({ concurrency: WORKER_CONCURRENCY }, 'worker started');
+
+  // Discard semaphore slots from jobs killed during the previous container exit.
+  // On startup there are no running jobs, so the counter must be zero.
+  void resetSemaphore();
 
   // Clean up files older than 1 h that were left behind by a previous restart
   ensureStorageDir();
