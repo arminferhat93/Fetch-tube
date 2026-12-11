@@ -231,20 +231,31 @@ export function buildAuthArgs(cookies?: string): string[] {
   return [];
 }
 
+// Proxy args — routes all yt-dlp HTTP requests through YTDLP_PROXY when set.
+// Use a residential proxy when the VPS IP is on YouTube's datacenter blocklist.
+// Format: http://user:password@host:port  or  socks5://user:password@host:port
+// Credentials are passed at the yt-dlp subprocess level only — not logged.
+// Exported for unit tests.
+export function buildProxyArgs(): string[] {
+  const proxy = process.env.YTDLP_PROXY;
+  if (!proxy) return [];
+  return ['--proxy', proxy];
+}
+
 function buildFormatArgs(opts: DownloadOptions): string[] {
-  const pot = buildPotArgs();
+  const pot     = buildPotArgs();
   const throttle = buildThrottleArgs();
+  const proxy   = buildProxyArgs();
   if (opts.mode === 'video') {
     const quality = opts.quality ?? 1080;
     return [
-      ...pot,
-      ...throttle,
+      ...pot, ...throttle, ...proxy,
       '-f', `bestvideo[height<=${quality}][ext=mp4]+bestaudio[ext=m4a]/best[height<=${quality}]`,
       '--merge-output-format', 'mp4',
     ];
   }
   const bitrate = opts.bitrate ?? 192;
-  return [...pot, ...throttle, '-x', '--audio-format', 'mp3', '--audio-quality', `${bitrate}K`];
+  return [...pot, ...throttle, ...proxy, '-x', '--audio-format', 'mp3', '--audio-quality', `${bitrate}K`];
 }
 
 // Attaches a stderr listener that parses yt-dlp's "[download] X%" progress lines.
@@ -263,7 +274,7 @@ function watchProgress(stderr: NodeJS.ReadableStream, onProgress: ProgressCallba
 
 export function getVideoFilename(url: string, opts: DownloadOptions): Promise<string> {
   const ext = opts.mode === 'audio' ? 'mp3' : 'mp4';
-  const args = [url, ...buildPotArgs(), ...buildThrottleArgs(), '--print', `%(title)s.${ext}`, '--no-download', '--no-warnings'];
+  const args = [url, ...buildPotArgs(), ...buildThrottleArgs(), ...buildProxyArgs(), '--print', `%(title)s.${ext}`, '--no-download', '--no-warnings'];
   args.push(...buildAuthArgs(opts.cookies));
   return new Promise((resolve, reject) => {
     const p = spawn('yt-dlp', args);
@@ -358,7 +369,7 @@ export function getPlaylistIds(playlistId: string, cookies?: string): Promise<st
   }
   const args = [
     `https://www.youtube.com/playlist?list=${playlistId}`,
-    ...buildPotArgs(), ...buildThrottleArgs(), '--flat-playlist', '--print', 'id', '--no-warnings',
+    ...buildPotArgs(), ...buildThrottleArgs(), ...buildProxyArgs(), '--flat-playlist', '--print', 'id', '--no-warnings',
   ];
   args.push(...buildAuthArgs(cookies));
   return new Promise((resolve, reject) => {
@@ -379,7 +390,7 @@ export function getPlaylistTitle(playlistId: string, cookies?: string): Promise<
   if (!isValidPlaylistId(playlistId)) return Promise.resolve(null);
   const args = [
     `https://www.youtube.com/playlist?list=${playlistId}`,
-    ...buildPotArgs(), ...buildThrottleArgs(), '--print', 'playlist_title',
+    ...buildPotArgs(), ...buildThrottleArgs(), ...buildProxyArgs(), '--print', 'playlist_title',
     '--playlist-items', '1',
     '--no-warnings',
   ];

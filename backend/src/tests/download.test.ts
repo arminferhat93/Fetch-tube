@@ -8,7 +8,7 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { classifyStderr, isPermanentError, PERMANENT_ERROR_CODES, buildPotArgs, buildAuthArgs, buildThrottleArgs } from '../download/download-mp3';
+import { classifyStderr, isPermanentError, PERMANENT_ERROR_CODES, buildPotArgs, buildAuthArgs, buildThrottleArgs, buildProxyArgs } from '../download/download-mp3';
 
 // ── classifyStderr — permanent content restrictions ──────────────────────────
 
@@ -328,5 +328,47 @@ describe('buildThrottleArgs', () => {
     const args = buildThrottleArgs();
     assert.ok(!args.includes('--username'), 'must not contain --username');
     assert.ok(!args.includes('--password'), 'must not contain --password');
+  });
+});
+
+// ── buildProxyArgs ───────────────────────────────────────────────────────────
+
+describe('buildProxyArgs', () => {
+  const savedProxy = process.env.YTDLP_PROXY;
+
+  afterEach(() => {
+    if (savedProxy === undefined) {
+      delete process.env.YTDLP_PROXY;
+    } else {
+      process.env.YTDLP_PROXY = savedProxy;
+    }
+  });
+
+  it('returns empty array when YTDLP_PROXY is not set', () => {
+    delete process.env.YTDLP_PROXY;
+    assert.deepEqual(buildProxyArgs(), []);
+  });
+
+  it('returns --proxy flag with the proxy URL when set', () => {
+    process.env.YTDLP_PROXY = 'http://user:pass@proxy.example.com:8080';
+    assert.deepEqual(buildProxyArgs(), ['--proxy', 'http://user:pass@proxy.example.com:8080']);
+  });
+
+  it('works with socks5 URLs', () => {
+    process.env.YTDLP_PROXY = 'socks5://user:pass@proxy.example.com:1080';
+    assert.deepEqual(buildProxyArgs(), ['--proxy', 'socks5://user:pass@proxy.example.com:1080']);
+  });
+
+  it('never emits --username or --password flags', () => {
+    process.env.YTDLP_PROXY = 'http://user:pass@proxy.example.com:8080';
+    const args = buildProxyArgs();
+    assert.ok(!args.includes('--username'), 'must not contain --username');
+    assert.ok(!args.includes('--password'), 'must not contain --password');
+  });
+
+  it('never contains oauth2', () => {
+    process.env.YTDLP_PROXY = 'http://user:pass@proxy.example.com:8080';
+    const args = buildProxyArgs();
+    assert.ok(!args.some(a => a.toLowerCase().includes('oauth2')), 'must not contain oauth2');
   });
 });

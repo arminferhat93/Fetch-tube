@@ -12,7 +12,7 @@ FROM node:22-alpine
 # bgutil-ytdlp-pot-provider: PO token support for datacenter IPs
 RUN apk add --no-cache ffmpeg python3 py3-pip && \
     python3 -m venv /opt/yt-dlp && \
-    /opt/yt-dlp/bin/pip install --no-cache-dir yt-dlp bgutil-ytdlp-pot-provider
+    /opt/yt-dlp/bin/pip install --no-cache-dir yt-dlp bgutil-ytdlp-pot-provider curl-cffi
 
 # Tell yt-dlp to use Node.js for JS challenge solving.
 # Node 22 is available in this image; without this yt-dlp defaults to Deno (not installed).
