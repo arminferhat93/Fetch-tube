@@ -8,7 +8,7 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { classifyStderr, isPermanentError, PERMANENT_ERROR_CODES, buildPotArgs, buildAuthArgs } from '../download/download-mp3';
+import { classifyStderr, isPermanentError, PERMANENT_ERROR_CODES, buildPotArgs, buildAuthArgs, buildThrottleArgs } from '../download/download-mp3';
 
 // ── classifyStderr ───────────────────────────────────────────────────────────
 
@@ -135,7 +135,8 @@ describe('classifyStderr — ordering (private/age-restricted before bot-detecti
 
 describe('isPermanentError', () => {
   const permanentCodes = [...PERMANENT_ERROR_CODES];
-  const transientCodes = ['BOT_DETECTION', 'RATE_LIMITED', 'NETWORK_ERROR', 'PO_TOKEN_FAILURE', 'EXTRACTION_FAILED', 'FFMPEG_ERROR'];
+  // Codes NOT in PERMANENT_ERROR_CODES — retryable infrastructure/transient failures.
+  const transientCodes = ['NETWORK_ERROR', 'PO_TOKEN_FAILURE', 'EXTRACTION_FAILED', 'FFMPEG_ERROR'];
 
   for (const code of permanentCodes) {
     it(`returns true for ${code}`, () => assert.equal(isPermanentError(code), true));
@@ -168,9 +169,9 @@ describe('buildPotArgs — argument safety', () => {
     }
   });
 
-  it('contains the mweb,web_creator,ios player client list', () => {
+  it('contains the mweb,tv,web_safari player client list', () => {
     const args = buildPotArgs();
-    const clientIdx = args.indexOf('youtube:player_client=mweb,web_creator,ios');
+    const clientIdx = args.indexOf('youtube:player_client=mweb,tv,web_safari');
     assert.ok(clientIdx !== -1, 'player_client extractor arg must be present');
   });
 
@@ -231,4 +232,55 @@ describe('buildAuthArgs — argument safety', () => {
       delete process.env.YTDLP_USE_OAUTH2;
     }
   });
+});
+
+// ── buildThrottleArgs ────────────────────────────────────────────────────────
+
+describe('buildThrottleArgs', () => {
+  const savedVal = process.env.YTDLP_SLEEP_REQUESTS;
+
+  afterEach(() => {
+    if (savedVal === undefined) {
+      delete process.env.YTDLP_SLEEP_REQUESTS;
+    } else {
+      process.env.YTDLP_SLEEP_REQUESTS = savedVal;
+    }
+  });
+
+  it('returns empty array when YTDLP_SLEEP_REQUESTS is not set', () => {
+    delete process.env.YTDLP_SLEEP_REQUESTS;
+    assert.deepEqual(buildThrottleArgs(), []);
+  });
+
+  it('returns --sleep-requests flag when YTDLP_SLEEP_REQUESTS is set', () => {
+    process.env.YTDLP_SLEEP_REQUESTS = '1';
+    assert.deepEqual(buildThrottleArgs(), ['--sleep-requests', '1']);
+  });
+
+  it('ignores non-positive values', () => {
+    process.env.YTDLP_SLEEP_REQUESTS = '0';
+    assert.deepEqual(buildThrottleArgs(), []);
+    process.env.YTDLP_SLEEP_REQUESTS = '-1';
+    assert.deepEqual(buildThrottleArgs(), []);
+  });
+
+  it('ignores non-numeric values', () => {
+    process.env.YTDLP_SLEEP_REQUESTS = 'abc';
+    assert.deepEqual(buildThrottleArgs(), []);
+  });
+
+  it('never contains --username or --password', () => {
+    process.env.YTDLP_SLEEP_REQUESTS = '1';
+    const args = buildThrottleArgs();
+    assert.ok(!args.includes('--username'), 'must not contain --username');
+    assert.ok(!args.includes('--password'), 'must not contain --password');
+  });
+});
+
+// ── isPermanentError — spot-checks for no-retry codes ───────────────────────
+
+describe('isPermanentError — bot-blocking codes are permanent', () => {
+  it('returns true for BOT_DETECTION', () => assert.equal(isPermanentError('BOT_DETECTION'), true));
+  it('returns true for RATE_LIMITED',  () => assert.equal(isPermanentError('RATE_LIMITED'),  true));
+  it('returns true for HTTP_403',      () => assert.equal(isPermanentError('HTTP_403'),      true));
 });

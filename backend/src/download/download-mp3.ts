@@ -18,6 +18,11 @@ export const PERMANENT_ERROR_CODES = new Set([
   'VIDEO_UNAVAILABLE',
   'GEO_RESTRICTED',
   'INVALID_INPUT',
+  // These indicate YouTube is actively blocking this server IP — retrying
+  // immediately will only make the block worse. Fail fast; user can resubmit later.
+  'BOT_DETECTION',
+  'RATE_LIMITED',
+  'HTTP_403',
 ]);
 
 export function isPermanentError(errorCode: string): boolean {
@@ -140,23 +145,32 @@ function checkBinary(bin: string, versionFlag = '--version'): Promise<boolean> {
 
 // PO token provider args — only added when PO_TOKEN_PROVIDER_URL is configured.
 //
-// Player client selection strategy:
-//   mweb        — primary client bgutil is designed for; works well on datacenter IPs.
-//   web_creator — YouTube Studio client; different bot-detection path, good fallback.
-//   ios         — mobile client; never requires PO tokens for public videos.
+// Player client selection strategy (per ytdlp.org/faq/#po-token-guide):
+//   mweb       — primary bgutil client; generates GVS PO tokens for datacenter IPs.
+//   tv         — TV client; different bot-detection path from web clients.
+//   web_safari — web client with Safari UA; good fallback, low suspicion.
 //
-// When YouTube runs the GVS PO Token binding experiment against mweb (detected as
-// "LOGIN_REQUIRED" in the mweb player response), yt-dlp automatically advances to
-// the next client in the list. ios will succeed without needing a PO token at all.
+// When YouTube runs the GVS PO Token binding experiment, yt-dlp advances to the
+// next client automatically. All three are supported by the bgutil HTTP provider.
 //
 // Exported for unit tests.
 export function buildPotArgs(): string[] {
   const potUrl = process.env.PO_TOKEN_PROVIDER_URL;
   if (!potUrl) return [];
   return [
-    '--extractor-args', 'youtube:player_client=mweb,web_creator,ios',
+    '--extractor-args', 'youtube:player_client=mweb,tv,web_safari',
     '--extractor-args', `youtubepot-bgutilhttp:base_url=${potUrl}`,
   ];
+}
+
+// Throttle args — adds a delay between HTTP requests within a single extraction.
+// Reduces the per-job request rate against YouTube servers.
+// Set YTDLP_SLEEP_REQUESTS=1 (seconds) in production to lower bot-detection risk.
+// Exported for unit tests.
+export function buildThrottleArgs(): string[] {
+  const val = parseFloat(process.env.YTDLP_SLEEP_REQUESTS ?? '');
+  if (!Number.isFinite(val) || val <= 0) return [];
+  return ['--sleep-requests', String(val)];
 }
 
 // Cookie file args — only used when a valid, non-empty cookies file path is set.
@@ -170,16 +184,18 @@ export function buildAuthArgs(cookies?: string): string[] {
 
 function buildFormatArgs(opts: DownloadOptions): string[] {
   const pot = buildPotArgs();
+  const throttle = buildThrottleArgs();
   if (opts.mode === 'video') {
     const quality = opts.quality ?? 1080;
     return [
       ...pot,
+      ...throttle,
       '-f', `bestvideo[height<=${quality}][ext=mp4]+bestaudio[ext=m4a]/best[height<=${quality}]`,
       '--merge-output-format', 'mp4',
     ];
   }
   const bitrate = opts.bitrate ?? 192;
-  return [...pot, '-x', '--audio-format', 'mp3', '--audio-quality', `${bitrate}K`];
+  return [...pot, ...throttle, '-x', '--audio-format', 'mp3', '--audio-quality', `${bitrate}K`];
 }
 
 // Attaches a stderr listener that parses yt-dlp's "[download] X%" progress lines.
@@ -198,7 +214,7 @@ function watchProgress(stderr: NodeJS.ReadableStream, onProgress: ProgressCallba
 
 export function getVideoFilename(url: string, opts: DownloadOptions): Promise<string> {
   const ext = opts.mode === 'audio' ? 'mp3' : 'mp4';
-  const args = [url, ...buildPotArgs(), '--print', `%(title)s.${ext}`, '--no-download', '--no-warnings'];
+  const args = [url, ...buildPotArgs(), ...buildThrottleArgs(), '--print', `%(title)s.${ext}`, '--no-download', '--no-warnings'];
   args.push(...buildAuthArgs(opts.cookies));
   return new Promise((resolve, reject) => {
     const p = spawn('yt-dlp', args);
@@ -282,7 +298,7 @@ export function getPlaylistIds(playlistId: string, cookies?: string): Promise<st
   }
   const args = [
     `https://www.youtube.com/playlist?list=${playlistId}`,
-    ...buildPotArgs(), '--flat-playlist', '--print', 'id', '--no-warnings',
+    ...buildPotArgs(), ...buildThrottleArgs(), '--flat-playlist', '--print', 'id', '--no-warnings',
   ];
   args.push(...buildAuthArgs(cookies));
   return new Promise((resolve, reject) => {
@@ -303,7 +319,7 @@ export function getPlaylistTitle(playlistId: string, cookies?: string): Promise<
   if (!isValidPlaylistId(playlistId)) return Promise.resolve(null);
   const args = [
     `https://www.youtube.com/playlist?list=${playlistId}`,
-    ...buildPotArgs(), '--print', 'playlist_title',
+    ...buildPotArgs(), ...buildThrottleArgs(), '--print', 'playlist_title',
     '--playlist-items', '1',
     '--no-warnings',
   ];

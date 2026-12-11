@@ -4,6 +4,7 @@ import { processDownloadJob } from '../services/DownloadService';
 import { ensureStorageDir, cleanupOldFiles } from '../services/ZipService';
 import { logger } from '../lib/logger';
 import { isPermanentError } from '../download/download-mp3';
+import { isCircuitOpen, recordBotDetection } from '../lib/ytCircuitBreaker';
 import type { DownloadJobData, DownloadJobResult } from '../types/index';
 
 const WORKER_CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY ?? '3', 10);
@@ -22,6 +23,12 @@ export function startDownloadWorker(): Worker<DownloadJobData, DownloadJobResult
       jobLog.info({ mode: job.data.mode, tracks: job.data.ids?.length ?? 0, playlist: job.data.playlist ?? null }, 'job started');
 
       try {
+        // Don't start work if the circuit is already open from recent bot errors.
+        // BOT_DETECTION is in PERMANENT_ERROR_CODES so this becomes UnrecoverableError below.
+        if (await isCircuitOpen()) {
+          throw new Error('[BOT_DETECTION] YouTube is temporarily blocking requests from this server IP. Please try again in a few minutes.');
+        }
+
         const result = await processDownloadJob(
           job.id!,
           job.data,
@@ -31,9 +38,11 @@ export function startDownloadWorker(): Worker<DownloadJobData, DownloadJobResult
         return result;
       } catch (err) {
         const errorCode = extractErrorCode((err as Error).message);
+        if (errorCode === 'BOT_DETECTION') {
+          await recordBotDetection();
+        }
         if (isPermanentError(errorCode)) {
-          // Permanent failures (private, unavailable, geo-blocked, age-restricted, etc.)
-          // will never succeed on retry — skip the retry queue immediately.
+          // Permanent failures will never succeed on retry — skip the retry queue immediately.
           throw new UnrecoverableError((err as Error).message);
         }
         throw err;

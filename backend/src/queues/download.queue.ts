@@ -13,7 +13,7 @@ export const redisConnection = new IORedis(REDIS_URL, {
 export const downloadQueue = new Queue<DownloadJobData>('downloads', {
   connection: redisConnection,
   defaultJobOptions: {
-    attempts: 3,
+    attempts: 2,
     backoff: { type: 'exponential', delay: 5_000 },
     removeOnComplete: { age: 3_600 },
     removeOnFail:    { age: 86_400 },
