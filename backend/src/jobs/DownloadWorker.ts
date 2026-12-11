@@ -6,7 +6,7 @@ import { logger } from '../lib/logger';
 import { isPermanentError } from '../download/download-mp3';
 import { isCircuitOpen, recordBotDetection } from '../lib/ytCircuitBreaker';
 import { acquireYtSlot, releaseYtSlot, resetSemaphore } from '../lib/ytSemaphore';
-import { getProxy, banProxy } from '../lib/ytProxyPool';
+import { getNextCookiePath } from '../lib/cookiePool';
 import type { DownloadJobData, DownloadJobResult } from '../types/index';
 
 const WORKER_CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY ?? '3', 10);
@@ -42,9 +42,9 @@ export function startDownloadWorker(): Worker<DownloadJobData, DownloadJobResult
         throw new Error('[CONCURRENCY_LIMIT] YouTube concurrency limit reached. Will retry shortly.');
       }
 
-      // Select a proxy from the pool before the job starts (round-robin, skip banned).
-      const proxy = await getProxy();
-      if (proxy) jobLog.debug({ proxy: proxy.replace(/\/\/[^@]+@/, '//***@') }, 'using proxy');
+      // Select the next account's cookie file (round-robin, refreshes if stale).
+      const cookiePath = await getNextCookiePath();
+      jobLog.info({ cookiePath: cookiePath ?? 'none' }, 'cookie file selected for job');
 
       try {
         // Stagger job starts to reduce request density.
@@ -62,28 +62,19 @@ export function startDownloadWorker(): Worker<DownloadJobData, DownloadJobResult
           job.id!,
           job.data,
           async (pct) => { await job.updateProgress(pct); },
-          proxy,
+          cookiePath,
         );
         jobLog.info({ fileCount: result.fileCount, failedCount: result.failedCount, isZip: result.isZip }, 'job completed');
         return result;
       } catch (err) {
         const errorCode = extractErrorCode((err as Error).message);
 
-        // Both BOT_DETECTION and LOGIN_REQUIRED indicate YouTube is blocking this IP.
-        // Track them together so the circuit breaker opens on either.
+        // Both BOT_DETECTION and LOGIN_REQUIRED indicate YouTube is challenging this session.
         if (errorCode === 'BOT_DETECTION' || errorCode === 'LOGIN_REQUIRED') {
           await recordBotDetection();
-          // Ban the proxy that served this job so the pool rotates to a different one.
-          if (proxy) await banProxy(proxy);
-        }
-
-        // 403 is also a signal that this proxy's IP is blocked.
-        if (errorCode === 'HTTP_403' && proxy) {
-          await banProxy(proxy);
         }
 
         if (isPermanentError(errorCode)) {
-          // Permanent failures will never succeed on retry — skip the retry queue immediately.
           throw new UnrecoverableError((err as Error).message);
         }
         throw err;

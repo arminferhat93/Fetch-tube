@@ -10,9 +10,14 @@ FROM node:22-alpine
 # ffmpeg: audio/video transcoding
 # yt-dlp: YouTube download engine
 # bgutil-ytdlp-pot-provider: PO token support for datacenter IPs
-RUN apk add --no-cache ffmpeg python3 py3-pip && \
+# chromium + deps: headless browser for Playwright cookie login
+RUN apk add --no-cache \
+      ffmpeg python3 py3-pip \
+      chromium nss freetype harfbuzz ca-certificates ttf-freefont && \
     python3 -m venv /opt/yt-dlp && \
     /opt/yt-dlp/bin/pip install --no-cache-dir yt-dlp bgutil-ytdlp-pot-provider curl-cffi
+
+ENV CHROMIUM_PATH=/usr/bin/chromium-browser
 
 # Tell yt-dlp to use Node.js for JS challenge solving and fetch the EJS solver
 # script from GitHub. yt-dlp 2026.x requires an External JavaScript Solver (EJS)

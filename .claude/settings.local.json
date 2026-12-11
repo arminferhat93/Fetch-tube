@@ -20,7 +20,15 @@
       "WebFetch(domain:fetch-tube.com)",
       "Bash(npm test *)",
       "WebSearch",
-      "Bash(git *)"
+      "Bash(git *)",
+      "WebFetch(domain:ytdlp.org)",
+      "Bash(gh api *)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "mcp__context7__resolve-library-id",
+      "mcp__context7__query-docs",
+      "Bash(python3 -c \"import sys,json; [print\\(s.get\\('Name',''\\), s.get\\('State',''\\)\\) for s in json.load\\(sys.stdin\\)]\")",
+      "Bash(docker port youtube-downloader-backend-1 *)",
+      "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\('deps:', list\\(d.get\\('dependencies',{}\\).keys\\(\\)\\)\\)\")"
     ]
   }
 }

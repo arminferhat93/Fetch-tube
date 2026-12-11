@@ -354,34 +354,17 @@ describe('buildProxyArgs', () => {
     }
   });
 
-  it('returns empty array when YTDLP_PROXY is not set and no arg given', () => {
+  it('returns empty array when YTDLP_PROXY is not set', () => {
     delete process.env.YTDLP_PROXY;
     assert.deepEqual(buildProxyArgs(), []);
-    assert.deepEqual(buildProxyArgs(undefined), []);
   });
 
-  it('returns --proxy flag when YTDLP_PROXY env is set (env fallback)', () => {
+  it('returns --proxy flag with the proxy URL when set', () => {
     process.env.YTDLP_PROXY = 'http://user:pass@proxy.example.com:8080';
     assert.deepEqual(buildProxyArgs(), ['--proxy', 'http://user:pass@proxy.example.com:8080']);
   });
 
-  it('explicit proxy param overrides env', () => {
-    process.env.YTDLP_PROXY = 'http://env-proxy.example.com:8080';
-    assert.deepEqual(
-      buildProxyArgs('http://explicit-proxy.example.com:9090'),
-      ['--proxy', 'http://explicit-proxy.example.com:9090'],
-    );
-  });
-
-  it('explicit proxy param works without env set', () => {
-    delete process.env.YTDLP_PROXY;
-    assert.deepEqual(
-      buildProxyArgs('socks5://user:pass@proxy.example.com:1080'),
-      ['--proxy', 'socks5://user:pass@proxy.example.com:1080'],
-    );
-  });
-
-  it('works with socks5 URLs via env', () => {
+  it('works with socks5 URLs', () => {
     process.env.YTDLP_PROXY = 'socks5://user:pass@proxy.example.com:1080';
     assert.deepEqual(buildProxyArgs(), ['--proxy', 'socks5://user:pass@proxy.example.com:1080']);
   });
