@@ -54,6 +54,10 @@ app.use(pinoHttp({
     return 'info';
   },
   customSuccessMessage: (req, res) => `${req.method} ${req.url} ${res.statusCode}`,
+  serializers: {
+    req: (req) => ({ id: req.id, method: req.method, url: req.url, remoteAddress: req.remoteAddress }),
+    res: (res) => ({ statusCode: res.statusCode }),
+  },
 }));
 
 // Body parsing — 10 kb cap prevents oversized-payload attacks
