@@ -62,7 +62,7 @@ export function classifyStderr(stderr: string, exitCode: number): { errorCode: s
   // ── Bot-challenge and authentication errors ───────────────────────────────────
   // "Sign in to confirm" / "Use --cookies" = YouTube actively challenging the IP.
   // These phrases confirm bot detection before any player-specific code is checked.
-  if (/Sign in to confirm you.re not a bot|Use --cookies/i.test(stderr)) {
+  if (/Sign in to confirm you.re not a bot|Use --cookies|The page needs to be reloaded/i.test(stderr)) {
     return { errorCode: 'BOT_DETECTION', message: 'YouTube is temporarily refusing anonymous requests from our download service. Please try again later.' };
   }
 

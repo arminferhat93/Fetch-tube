@@ -97,6 +97,11 @@ describe('classifyStderr — bot-challenge errors', () => {
     const r = classifyStderr('ERROR: [youtube] abc: Requested format is not available. Use --list-formats for a list of available formats', 1);
     assert.equal(r.errorCode, 'BOT_DETECTION');
   });
+
+  it('classifies page-reload challenge as BOT_DETECTION', () => {
+    const r = classifyStderr('ERROR: [youtube] abc: The page needs to be reloaded.', 1);
+    assert.equal(r.errorCode, 'BOT_DETECTION');
+  });
 });
 
 // ── classifyStderr — network errors ─────────────────────────────────────────
