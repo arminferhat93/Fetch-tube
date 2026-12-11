@@ -5,6 +5,7 @@ export interface DownloadOptions {
   bitrate?: number;
   quality?: number;
   cookies?: string;
+  proxy?: string;
 }
 
 export interface DownloadJobData {

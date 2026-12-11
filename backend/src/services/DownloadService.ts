@@ -52,10 +52,10 @@ interface VideoEntry {
   filename: string;
 }
 
-async function resolveIds(data: DownloadJobData): Promise<string[]> {
+async function resolveIds(data: DownloadJobData, proxy?: string): Promise<string[]> {
   const ids: string[] = [...(data.ids ?? [])];
   if (data.playlist) {
-    ids.push(...await getPlaylistIds(data.playlist, COOKIES_FILE));
+    ids.push(...await getPlaylistIds(data.playlist, COOKIES_FILE, proxy));
   }
   return ids.filter(Boolean);
 }
@@ -88,6 +88,7 @@ export async function processDownloadJob(
   jobId: string,
   data: DownloadJobData,
   onProgress: (pct: number) => Promise<void>,
+  proxy?: string,
 ): Promise<DownloadJobResult> {
   const log = logger.child({ component: 'service', jobId });
 
@@ -96,9 +97,10 @@ export async function processDownloadJob(
     bitrate: data.bitrate,
     quality: data.quality,
     cookies: COOKIES_FILE,
+    proxy,
   };
 
-  const rawIds = await resolveIds(data);
+  const rawIds = await resolveIds(data, proxy);
   const urls   = rawIds.map(toUrl).filter((u): u is string => u !== null);
   if (urls.length === 0) throw new Error('No valid video IDs to download');
   log.info({ count: urls.length }, 'resolved IDs');
@@ -108,7 +110,7 @@ export async function processDownloadJob(
   log.info({ count: urls.length }, 'fetching metadata');
   const [entries, playlistTitle] = await Promise.all([
     fetchMetadata(urls, opts),
-    data.playlist ? getPlaylistTitle(data.playlist, COOKIES_FILE) : Promise.resolve(null),
+    data.playlist ? getPlaylistTitle(data.playlist, COOKIES_FILE, proxy) : Promise.resolve(null),
   ]);
 
   // ── Single file: stream directly to disk, no ZIP ──────────────────────────
