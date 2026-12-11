@@ -59,22 +59,26 @@ export async function loginAndSaveCookies(
 
     // Step 1: email
     await page.goto('https://accounts.google.com/signin/v2/identifier?service=youtube&hl=en', {
-      waitUntil: 'networkidle',
+      waitUntil: 'domcontentloaded',
       timeout: 30_000,
     });
-    await page.fill('input[type="email"]', email);
-    await page.click('#identifierNext');
-    await page.waitForSelector('input[type="password"]', { timeout: 15_000 });
-    await page.waitForTimeout(1000);
+    // Google uses name="identifier" (text input), not type="email"
+    await page.waitForSelector('input[name="identifier"]', { timeout: 20_000 });
+    await page.fill('input[name="identifier"]', email);
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Enter');
 
     // Step 2: password
-    await page.fill('input[type="password"]', password);
-    await page.click('#passwordNext');
+    await page.waitForSelector('input[name="Passwd"], input[type="password"]', { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+    await page.fill('input[name="Passwd"], input[type="password"]', password);
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Enter');
 
-    // Wait for redirect away from accounts.google.com
+    // Wait for redirect away from accounts.google.com (login success)
     await page.waitForFunction(
       () => !window.location.hostname.includes('accounts.google.com'),
-      { timeout: 20_000 },
+      { timeout: 30_000 },
     );
 
     // Navigate to YouTube to ensure yt cookies are set

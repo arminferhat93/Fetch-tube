@@ -36,9 +36,12 @@ services:
       DEV_KEEP_FILES: ${DEV_KEEP_FILES:-false}
       # PO token provider — required for yt-dlp to generate valid YouTube PO tokens
       PO_TOKEN_PROVIDER_URL: "http://bgutil-pot-provider:4416"
-      # COOKIES_FILE is intentionally absent — public videos work via bgutil PO tokens.
-      # Set COOKIES_FILE=/app/cookies.txt AND COOKIES_HOST_PATH=/path/to/cookies.txt
-      # in your .env only when you need age-restricted / private content.
+      COOKIES_DIR: /app/cookies
+      YT_ACCOUNT_1: ${YT_ACCOUNT_1:-}
+      YT_ACCOUNT_2: ${YT_ACCOUNT_2:-}
+      YT_ACCOUNT_3: ${YT_ACCOUNT_3:-}
+      YT_ACCOUNT_4: ${YT_ACCOUNT_4:-}
+      YT_ACCOUNT_5: ${YT_ACCOUNT_5:-}
     depends_on:
       redis:
         condition: service_healthy
@@ -49,7 +52,7 @@ services:
       - /app/node_modules
       - downloads_data:/tmp/downloads
       - ytdlp_cache:/root/.cache/yt-dlp
-      - ${COOKIES_HOST_PATH:-/dev/null}:/app/cookies.txt
+      - cookies_data:/app/cookies
 
   frontend:
     build:
@@ -76,3 +79,4 @@ volumes:
   redis_data:
   downloads_data:
   ytdlp_cache:
+  cookies_data:
