@@ -14,10 +14,13 @@ RUN apk add --no-cache ffmpeg python3 py3-pip && \
     python3 -m venv /opt/yt-dlp && \
     /opt/yt-dlp/bin/pip install --no-cache-dir yt-dlp bgutil-ytdlp-pot-provider curl-cffi
 
-# Tell yt-dlp to use Node.js for JS challenge solving.
-# Node 22 is available in this image; without this yt-dlp defaults to Deno (not installed).
+# Tell yt-dlp to use Node.js for JS challenge solving and fetch the EJS solver
+# script from GitHub. yt-dlp 2026.x requires an External JavaScript Solver (EJS)
+# to decrypt YouTube stream URLs (signature + n-challenge). Without it downloads
+# fail with "The page needs to be reloaded" or missing format URLs.
+# The EJS script is cached in ~/.cache/yt-dlp (mounted as a Docker volume).
 RUN mkdir -p /root/.config/yt-dlp && \
-    printf -- '--js-runtimes node\n' > /root/.config/yt-dlp/config
+    printf -- '--js-runtimes node\n--remote-components ejs:github\n' > /root/.config/yt-dlp/config
 
 ENV PATH="/opt/yt-dlp/bin:$PATH"
 
