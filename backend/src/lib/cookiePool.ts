@@ -5,20 +5,25 @@ import { logger } from './logger';
 // Cookie pool — rotates YouTube account cookies across downloads.
 //
 // Configuration (all in .env):
-//   YT_ACCOUNT_1=email:password
-//   YT_ACCOUNT_2=email:password
-//   YT_ACCOUNT_3=email:password
-//   COOKIES_DIR   Directory where cookie files are stored. Default: /app/cookies
-//   COOKIE_MAX_AGE_MS  How long a cookie file is considered fresh. Default: 7 days.
+//   YT_ACCOUNT_1=email:password   up to YT_ACCOUNT_10
+//   COOKIES_DIR            Directory where cookie files are stored. Default: /app/cookies
+//   COOKIE_MAX_AGE_MS      How long a cookie file is considered fresh. Default: 7 days.
+//   COOKIE_REFRESH_INTERVAL_MS  Background refresh interval. Default: 30 min.
+//   COOKIE_LOGIN_TIMEOUT_MS     Max time allowed for a single Playwright login. Default: 60 s.
 //
 // On each call to getNextCookiePath():
 //   - Advances round-robin cursor to the next account
 //   - If that account's cookie file is missing or stale, triggers a fresh login
-//   - Returns the path to the Netscape cookie file, or undefined if no accounts configured
+//   - If login fails, automatically falls through to the next account
+//   - Returns the path to the Netscape cookie file, or undefined if all accounts fail
+//
+// startCookieRefreshLoop() runs a background timer that proactively refreshes
+// stale cookies so they are ready before a job picks them up.
 
-const COOKIES_DIR   = process.env.COOKIES_DIR    ?? '/app/cookies';
-const MAX_AGE_MS    = parseInt(process.env.COOKIE_MAX_AGE_MS ?? String(7 * 24 * 60 * 60 * 1000), 10);
-const LOGIN_TIMEOUT = parseInt(process.env.COOKIE_LOGIN_TIMEOUT_MS ?? '60000', 10);
+const COOKIES_DIR        = process.env.COOKIES_DIR                ?? '/app/cookies';
+const MAX_AGE_MS         = parseInt(process.env.COOKIE_MAX_AGE_MS         ?? String(7 * 24 * 60 * 60 * 1000), 10);
+const REFRESH_INTERVAL   = parseInt(process.env.COOKIE_REFRESH_INTERVAL_MS ?? String(30 * 60 * 1000), 10);
+const LOGIN_TIMEOUT      = parseInt(process.env.COOKIE_LOGIN_TIMEOUT_MS   ?? '60000', 10);
 
 const log = logger.child({ component: 'cookiePool' });
 
@@ -64,34 +69,75 @@ function isFresh(cookiePath: string): boolean {
   return Date.now() - stat.mtimeMs < MAX_AGE_MS;
 }
 
+async function loginAccount(account: Account): Promise<void> {
+  const { loginAndSaveCookies } = await import('./ytLogin');
+  const timer = new Promise<never>((_, reject) =>
+    setTimeout(() => reject(new Error('login timed out')), LOGIN_TIMEOUT),
+  );
+  await Promise.race([loginAndSaveCookies(account.email, account.password, account.cookiePath), timer]);
+}
+
 // Returns the cookie file path for the next account in rotation.
-// Triggers a fresh login if the cookie file is missing or stale.
-// Returns undefined if no accounts are configured or login fails.
+// If the selected account's cookies are stale, triggers a Playwright login.
+// If that login fails, automatically tries the next account(s) in order.
+// Returns undefined only if every configured account fails.
 export async function getNextCookiePath(): Promise<string | undefined> {
   if (cookieAccounts.length === 0) return undefined;
 
-  // Advance cursor first so consecutive calls always pick different accounts
-  const account = cookieAccounts[_cursor % cookieAccounts.length];
-  _cursor = (_cursor + 1) % cookieAccounts.length;
+  for (let attempt = 0; attempt < cookieAccounts.length; attempt++) {
+    const account = cookieAccounts[_cursor % cookieAccounts.length];
+    _cursor = (_cursor + 1) % cookieAccounts.length;
 
-  if (isFresh(account.cookiePath)) {
-    log.info({ account: account.email, cookiePath: account.cookiePath }, 'cookie pool: using cached cookies');
-    return account.cookiePath;
+    if (isFresh(account.cookiePath)) {
+      log.info({ account: account.email, cookiePath: account.cookiePath }, 'cookie pool: using cached cookies');
+      return account.cookiePath;
+    }
+
+    log.info({ account: account.email }, 'cookie pool: file missing or stale — starting Playwright login');
+    try {
+      await loginAccount(account);
+      log.info({ account: account.email, cookiePath: account.cookiePath }, 'cookie pool: login succeeded, cookies saved');
+      return account.cookiePath;
+    } catch (err) {
+      log.warn(
+        { account: account.email, err: (err as Error).message, attemptsLeft: cookieAccounts.length - attempt - 1 },
+        'cookie pool: login failed — trying next account',
+      );
+    }
   }
 
-  log.info({ account: account.email }, 'cookie pool: file missing or stale — starting Playwright login');
-  try {
-    const { loginAndSaveCookies } = await import('./ytLogin');
-    const timer = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('login timed out')), LOGIN_TIMEOUT),
-    );
-    await Promise.race([loginAndSaveCookies(account.email, account.password, account.cookiePath), timer]);
-    log.info({ account: account.email, cookiePath: account.cookiePath }, 'cookie pool: login succeeded, cookies saved');
-    return account.cookiePath;
-  } catch (err) {
-    log.error({ account: account.email, err: (err as Error).message }, 'cookie pool: login failed — job will run without cookies');
-    return undefined;
+  log.error('cookie pool: all accounts failed — job will run without cookies');
+  return undefined;
+}
+
+// Proactively refreshes every account whose cookie file is missing or stale.
+// Called by the background refresh loop and on worker startup.
+export async function refreshAllCookies(): Promise<void> {
+  if (cookieAccounts.length === 0) return;
+  log.info('cookie pool: running background refresh');
+
+  for (const account of cookieAccounts) {
+    if (isFresh(account.cookiePath)) {
+      log.info({ account: account.email }, 'cookie pool: refresh — cookies still fresh, skipping');
+      continue;
+    }
+    log.info({ account: account.email }, 'cookie pool: refresh — logging in');
+    try {
+      await loginAccount(account);
+      log.info({ account: account.email, cookiePath: account.cookiePath }, 'cookie pool: refresh succeeded');
+    } catch (err) {
+      log.error({ account: account.email, err: (err as Error).message }, 'cookie pool: refresh failed for account');
+    }
   }
+}
+
+// Starts a background interval that proactively refreshes stale cookies.
+// Call once on worker startup. The first refresh fires after one interval
+// (cookies are always fresh on a clean start).
+export function startCookieRefreshLoop(): void {
+  if (cookieAccounts.length === 0) return;
+  log.info({ intervalMs: REFRESH_INTERVAL }, 'cookie pool: starting background refresh loop');
+  setInterval(() => { void refreshAllCookies(); }, REFRESH_INTERVAL);
 }
 
 export function hasCookiePool(): boolean {

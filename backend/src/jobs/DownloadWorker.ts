@@ -6,7 +6,7 @@ import { logger } from '../lib/logger';
 import { isPermanentError } from '../download/download-mp3';
 import { isCircuitOpen, recordBotDetection } from '../lib/ytCircuitBreaker';
 import { acquireYtSlot, releaseYtSlot, resetSemaphore } from '../lib/ytSemaphore';
-import { getNextCookiePath } from '../lib/cookiePool';
+import { getNextCookiePath, startCookieRefreshLoop } from '../lib/cookiePool';
 import type { DownloadJobData, DownloadJobResult } from '../types/index';
 
 const WORKER_CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY ?? '3', 10);
@@ -99,6 +99,9 @@ export function startDownloadWorker(): Worker<DownloadJobData, DownloadJobResult
   // Discard semaphore slots from jobs killed during the previous container exit.
   // On startup there are no running jobs, so the counter must be zero.
   void resetSemaphore();
+
+  // Proactively refresh cookies in the background every COOKIE_REFRESH_INTERVAL_MS (default 30 min).
+  startCookieRefreshLoop();
 
   // Clean up files older than 1 h that were left behind by a previous restart
   ensureStorageDir();
