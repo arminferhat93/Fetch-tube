@@ -28,7 +28,8 @@
       "mcp__context7__query-docs",
       "Bash(python3 -c \"import sys,json; [print\\(s.get\\('Name',''\\), s.get\\('State',''\\)\\) for s in json.load\\(sys.stdin\\)]\")",
       "Bash(docker port youtube-downloader-backend-1 *)",
-      "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\('deps:', list\\(d.get\\('dependencies',{}\\).keys\\(\\)\\)\\)\")"
+      "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\('deps:', list\\(d.get\\('dependencies',{}\\).keys\\(\\)\\)\\)\")",
+      "Bash(python3 -m json.tool)"
     ]
   }
 }

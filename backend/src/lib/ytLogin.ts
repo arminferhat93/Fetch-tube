@@ -47,14 +47,33 @@ export async function loginAndSaveCookies(
   const browser = await chromium.launch({
     executablePath: CHROMIUM_EXEC,
     headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-blink-features=AutomationControlled',
+      '--disable-infobars',
+      '--window-size=1280,800',
+    ],
   });
 
   try {
     const context = await browser.newContext({
       userAgent:
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      viewport: { width: 1280, height: 800 },
+      locale: 'en-US',
+      timezoneId: 'America/New_York',
     });
+
+    // Hide webdriver fingerprint that Google uses to detect automation
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+      // Spoof plugins list (headless Chrome has none)
+      Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3] });
+      Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+    });
+
     const page = await context.newPage();
 
     // Step 1: email
@@ -69,9 +88,23 @@ export async function loginAndSaveCookies(
     await page.keyboard.press('Enter');
 
     // Step 2: password
-    await page.waitForSelector('input[name="Passwd"], input[type="password"]', { timeout: 20_000 });
+    // Exclude aria-hidden inputs (Google injects a hidden "hiddenPassword" field that matches type="password")
+    try {
+      await page.waitForSelector('input[name="Passwd"]:not([aria-hidden="true"]), input[type="password"]:not([aria-hidden="true"])', { timeout: 20_000 });
+    } catch (e) {
+      // Save a debug screenshot so the page state is visible in logs
+      const screenshotDir = process.env.COOKIES_DIR ?? '/app/cookies';
+      const screenshotPath = path.join(screenshotDir, `login-debug-${email.replace(/[@.]/g, '_')}.png`);
+      try {
+        await page.screenshot({ path: screenshotPath, fullPage: true });
+        log.warn({ email, screenshotPath, url: page.url() }, 'login: password field not found — screenshot saved for debugging');
+      } catch {
+        log.warn({ email, url: page.url() }, 'login: password field not found (screenshot also failed)');
+      }
+      throw e;
+    }
     await page.waitForTimeout(1000);
-    await page.fill('input[name="Passwd"], input[type="password"]', password);
+    await page.fill('input[name="Passwd"]:not([aria-hidden="true"]), input[type="password"]:not([aria-hidden="true"])', password);
     await page.waitForTimeout(500);
     await page.keyboard.press('Enter');
 

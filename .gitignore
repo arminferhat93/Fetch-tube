@@ -5,3 +5,5 @@ build/
 dist/
 downloads/
 cookies.txt
+youtube_profile/
+auth/cookies.txt
