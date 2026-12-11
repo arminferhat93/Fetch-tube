@@ -108,11 +108,24 @@ export async function loginAndSaveCookies(
     await page.waitForTimeout(500);
     await page.keyboard.press('Enter');
 
-    // Wait for redirect away from accounts.google.com (login success)
-    await page.waitForFunction(
-      () => !window.location.hostname.includes('accounts.google.com'),
-      { timeout: 30_000 },
-    );
+    // Wait for redirect away from accounts.google.com (login success).
+    // A timeout here means Google is showing a verification challenge (phone/recovery).
+    try {
+      await page.waitForFunction(
+        () => !window.location.hostname.includes('accounts.google.com'),
+        { timeout: 30_000 },
+      );
+    } catch (e) {
+      const screenshotDir = process.env.COOKIES_DIR ?? '/app/cookies';
+      const screenshotPath = path.join(screenshotDir, `login-verify-${email.replace(/[@.]/g, '_')}.png`);
+      try {
+        await page.screenshot({ path: screenshotPath, fullPage: true });
+        log.warn({ email, screenshotPath, url: page.url() }, 'login: stuck on Google verification page — screenshot saved');
+      } catch {
+        log.warn({ email, url: page.url() }, 'login: stuck on Google verification page (screenshot also failed)');
+      }
+      throw e;
+    }
 
     // Navigate to YouTube to ensure yt cookies are set
     await page.goto('https://www.youtube.com', { waitUntil: 'networkidle', timeout: 30_000 });
