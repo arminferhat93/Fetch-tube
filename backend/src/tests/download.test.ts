@@ -92,6 +92,11 @@ describe('classifyStderr — bot-challenge errors', () => {
     const r = classifyStderr('ERROR: Too Many Requests', 1);
     assert.equal(r.errorCode, 'RATE_LIMITED');
   });
+
+  it('classifies format unavailable as BOT_DETECTION (soft IP block)', () => {
+    const r = classifyStderr('ERROR: [youtube] abc: Requested format is not available. Use --list-formats for a list of available formats', 1);
+    assert.equal(r.errorCode, 'BOT_DETECTION');
+  });
 });
 
 // ── classifyStderr — network errors ─────────────────────────────────────────

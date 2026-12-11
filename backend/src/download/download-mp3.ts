@@ -66,6 +66,14 @@ export function classifyStderr(stderr: string, exitCode: number): { errorCode: s
     return { errorCode: 'BOT_DETECTION', message: 'YouTube is temporarily refusing anonymous requests from our download service. Please try again later.' };
   }
 
+  // "Requested format is not available" on a valid video almost always means YouTube
+  // is serving a restricted/empty format list to a blocked datacenter IP. With -x
+  // (extract audio) there is always at least one audio stream on a real video, so
+  // this only occurs when the IP is soft-blocked — treat it as bot detection.
+  if (/Requested format is not available/i.test(stderr)) {
+    return { errorCode: 'BOT_DETECTION', message: 'YouTube is temporarily refusing anonymous requests from our download service. Please try again later.' };
+  }
+
   // LOGIN_REQUIRED from the mweb player is the GVS PO Token binding experiment:
   // YouTube is requiring a bound PO Token for this IP. It is NOT a genuine auth wall
   // (which would have been caught above by private/age/membership patterns).
