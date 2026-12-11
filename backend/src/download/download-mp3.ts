@@ -8,19 +8,20 @@ import { isValidVideoId, isValidPlaylistId, isAllowedYouTubeUrl } from '../lib/v
 
 // ── Error classification ──────────────────────────────────────────────────────
 
-// Error codes that signal a permanent content restriction.
+// Error codes that signal a permanent condition.
 // Jobs with these codes must NOT be retried — retrying wastes resources and
 // won't change the outcome. DownloadWorker throws UnrecoverableError for these.
 export const PERMANENT_ERROR_CODES = new Set([
-  'VIDEO_PRIVATE',
+  'PRIVATE_VIDEO',
   'AGE_RESTRICTED',
   'MEMBERSHIP_REQUIRED',
   'VIDEO_UNAVAILABLE',
   'GEO_RESTRICTED',
   'INVALID_INPUT',
-  // These indicate YouTube is actively blocking this server IP — retrying
-  // immediately will only make the block worse. Fail fast; user can resubmit later.
+  // Bot-challenge and IP-block codes — retrying immediately makes the block worse.
+  // User can resubmit after the circuit-breaker TTL expires.
   'BOT_DETECTION',
+  'LOGIN_REQUIRED',
   'RATE_LIMITED',
   'HTTP_403',
 ]);
@@ -34,7 +35,7 @@ export function classifyStderr(stderr: string, exitCode: number): { errorCode: s
   // These are platform access decisions that will not change on retry.
 
   if (/This video is private/i.test(stderr)) {
-    return { errorCode: 'VIDEO_PRIVATE', message: 'This video is private and cannot be downloaded.' };
+    return { errorCode: 'PRIVATE_VIDEO', message: 'This video is private and cannot be downloaded.' };
   }
 
   if (/age.?restrict/i.test(stderr)) {
@@ -49,8 +50,7 @@ export function classifyStderr(stderr: string, exitCode: number): { errorCode: s
     return { errorCode: 'GEO_RESTRICTED', message: 'This video is not available in this region.' };
   }
 
-  // Post-live streams (video exists but formats not yet processed) and genuinely
-  // removed/unavailable videos. Both are permanent from the caller's perspective.
+  // Post-live streams and genuinely removed/unavailable videos.
   if (/live stream recording is not available|Livestream has ended and is being processed|Post.?Live Manifestless/i.test(stderr)) {
     return { errorCode: 'VIDEO_UNAVAILABLE', message: 'This live stream recording is not yet available. YouTube may still be processing it.' };
   }
@@ -59,32 +59,51 @@ export function classifyStderr(stderr: string, exitCode: number): { errorCode: s
     return { errorCode: 'VIDEO_UNAVAILABLE', message: 'This video is unavailable or has been removed.' };
   }
 
-  // ── Transient access failures (may resolve on retry) ─────────────────────────
-
-  // "Use --cookies" is NOT a missing-auth signal for public videos — YouTube emits
-  // it on bot-detected requests. LOGIN_REQUIRED from the mweb player on a public
-  // video is the GVS PO Token binding experiment, not a real auth requirement.
-  // Genuine account requirements are caught above by private/age/membership checks.
+  // ── Bot-challenge and authentication errors ───────────────────────────────────
+  // "Sign in to confirm" / "Use --cookies" = YouTube actively challenging the IP.
+  // These phrases confirm bot detection before any player-specific code is checked.
   if (/Sign in to confirm you.re not a bot|Use --cookies/i.test(stderr)) {
-    return { errorCode: 'BOT_DETECTION', message: 'YouTube is temporarily restricting requests from this service. Please try again later.' };
+    return { errorCode: 'BOT_DETECTION', message: 'YouTube is temporarily refusing anonymous requests from our download service. Please try again later.' };
   }
 
+  // LOGIN_REQUIRED from the mweb player is the GVS PO Token binding experiment:
+  // YouTube is requiring a bound PO Token for this IP. It is NOT a genuine auth wall
+  // (which would have been caught above by private/age/membership patterns).
+  // Distinct from BOT_DETECTION so operators can diagnose PO token provider issues.
+  if (/playability status:\s*LOGIN_REQUIRED/i.test(stderr)) {
+    return { errorCode: 'LOGIN_REQUIRED', message: 'YouTube is requiring PO Token authentication that our service could not provide. Please try again later.' };
+  }
+
+  // Any other LOGIN_REQUIRED text that doesn't match the player-status pattern.
   if (/LOGIN_REQUIRED/i.test(stderr)) {
-    return { errorCode: 'BOT_DETECTION', message: 'YouTube is temporarily restricting requests from this service. Please try again later.' };
+    return { errorCode: 'LOGIN_REQUIRED', message: 'YouTube is requiring authentication that our service could not provide. Please try again later.' };
   }
 
   if (/HTTP Error 429|Too Many Requests|rate.?limit/i.test(stderr)) {
     return { errorCode: 'RATE_LIMITED', message: 'YouTube rate limit exceeded. Please try again in a few minutes.' };
   }
 
-  if (/Unable to connect|Connection refused|Network(?:Error| is unreachable)|URLError|socket/i.test(stderr)) {
-    return { errorCode: 'NETWORK_ERROR', message: 'Network error while connecting to YouTube. Please try again.' };
-  }
+  // ── Network errors ────────────────────────────────────────────────────────────
 
   // ── Infrastructure failures ───────────────────────────────────────────────────
+  // Check PO token errors BEFORE generic network errors because PO token connection
+  // failures would otherwise match the NETWORK_ERROR pattern.
 
+  // Provider unreachable = bgutil HTTP service is down or not reachable.
+  // Distinguished from token generation failure so operators can diagnose the right component.
   if (/pot.?provider|po.?token|BgUtils/i.test(stderr)) {
-    return { errorCode: 'PO_TOKEN_FAILURE', message: 'PO token provider error. Please try again shortly.' };
+    if (/connect|refused|unavailable|timeout|not reachable|failed to reach/i.test(stderr)) {
+      return { errorCode: 'PO_TOKEN_PROVIDER_UNAVAILABLE', message: 'The PO token provider service is unreachable. Please try again shortly.' };
+    }
+    return { errorCode: 'PO_TOKEN_GENERATION_FAILED', message: 'PO token generation failed. Please try again shortly.' };
+  }
+
+  if (/timed? ?out|ReadTimeout|ConnectTimeout/i.test(stderr)) {
+    return { errorCode: 'NETWORK_TIMEOUT', message: 'Connection to YouTube timed out. Please try again.' };
+  }
+
+  if (/Unable to connect|Connection refused|Network(?:Error| is unreachable)|URLError|socket/i.test(stderr)) {
+    return { errorCode: 'NETWORK_ERROR', message: 'Network error while connecting to YouTube. Please try again.' };
   }
 
   if (/HTTP Error 403|403.?Forbidden/i.test(stderr)) {
@@ -92,16 +111,46 @@ export function classifyStderr(stderr: string, exitCode: number): { errorCode: s
   }
 
   if (/ffmpeg|FFmpeg|Error merging|muxing/i.test(stderr) && exitCode !== 0) {
-    return { errorCode: 'FFMPEG_ERROR', message: 'Audio/video processing failed. Please try again.' };
+    return { errorCode: 'FFMPEG_FAILED', message: 'Audio/video processing failed. Please try again.' };
   }
 
-  return { errorCode: 'EXTRACTION_FAILED', message: `Could not extract this video (exit ${exitCode}).` };
+  return { errorCode: 'INTERNAL_ERROR', message: `Could not extract this video (exit ${exitCode}).` };
 }
 
 export function ytdlpError(stderr: string, exitCode: number): Error {
   const { errorCode, message } = classifyStderr(stderr, exitCode);
   process.stderr.write(`[yt-dlp:${errorCode}] ${stderr.slice(-800).trim()}\n`);
   return new Error(`[${errorCode}] ${message}`);
+}
+
+// ── Output validation ─────────────────────────────────────────────────────────
+
+// Verifies that a downloaded file is a real, non-empty media file.
+// Runs ffprobe to confirm a valid media container with a readable duration.
+// Throws [OUTPUT_VALIDATION_FAILED] if the file is missing, empty, or invalid.
+export function validateOutputFile(filePath: string): Promise<void> {
+  const stat = fs.statSync(filePath, { throwIfNoEntry: false });
+  if (!stat || stat.size === 0) {
+    return Promise.reject(new Error('[OUTPUT_VALIDATION_FAILED] Output file is missing or empty after download.'));
+  }
+  return new Promise((resolve, reject) => {
+    const p = spawn('ffprobe', [
+      '-v', 'error',
+      '-show_entries', 'format=duration',
+      '-of', 'default=noprint_wrappers=1:nokey=1',
+      filePath,
+    ]);
+    let errBuf = '';
+    p.stderr.on('data', (c: Buffer) => { errBuf += c.toString(); });
+    p.on('error', (e) => reject(new Error(`[OUTPUT_VALIDATION_FAILED] ffprobe not available: ${e.message}`)));
+    p.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error(`[OUTPUT_VALIDATION_FAILED] ffprobe rejected output file: ${errBuf.slice(0, 200).trim()}`));
+      } else {
+        resolve();
+      }
+    });
+  });
 }
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -244,6 +293,7 @@ export function createAudioStream(url: string, opts: DownloadOptions, onProgress
 }
 
 // Writes to a temp file (needed for muxing or reliable error detection).
+// Validates the output with ffprobe before returning the stream.
 // The returned stream deletes the temp file on close.
 export function downloadToTemp(url: string, opts: DownloadOptions, tmpDir: string, onProgress?: ProgressCallback): Promise<Readable> {
   const ext = opts.mode === 'audio' ? 'mp3' : 'mp4';
@@ -263,15 +313,20 @@ export function downloadToTemp(url: string, opts: DownloadOptions, tmpDir: strin
         reject(ytdlpError(stderrBuf, code ?? 1));
         return;
       }
-      const fileStream = fs.createReadStream(tmpPath);
-      fileStream.on('close', () => fs.rm(tmpPath, { force: true }, () => {}));
-      resolve(fileStream);
+      validateOutputFile(tmpPath).then(() => {
+        const fileStream = fs.createReadStream(tmpPath);
+        fileStream.on('close', () => fs.rm(tmpPath, { force: true }, () => {}));
+        resolve(fileStream);
+      }).catch((err: Error) => {
+        fs.rm(tmpPath, { force: true }, () => {});
+        reject(err);
+      });
     });
   });
 }
 
 // Writes to a persistent path — file is kept after streaming.
-// Used in DEV_KEEP_FILES mode so raw tracks can be inspected before the ZIP.
+// Validates the output with ffprobe before returning the stream.
 export function downloadToFile(url: string, opts: DownloadOptions, outPath: string, onProgress?: ProgressCallback): Promise<Readable> {
   const args = [url, ...buildFormatArgs(opts), '-o', outPath, '--no-playlist'];
   args.push(...buildAuthArgs(opts.cookies));
@@ -287,7 +342,12 @@ export function downloadToFile(url: string, opts: DownloadOptions, outPath: stri
         reject(ytdlpError(stderrBuf, code ?? 1));
         return;
       }
-      resolve(fs.createReadStream(outPath));
+      validateOutputFile(outPath).then(() => {
+        resolve(fs.createReadStream(outPath));
+      }).catch((err: Error) => {
+        fs.rm(outPath, { force: true }, () => {});
+        reject(err);
+      });
     });
   });
 }

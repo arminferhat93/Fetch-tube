@@ -8,10 +8,15 @@ import {
   getPlaylistIds,
   getPlaylistTitle,
   safeStream,
+  isPermanentError,
 } from '../download/download-mp3';
 import { ZipBuilder, ensureStorageDir } from './ZipService';
 import { logger } from '../lib/logger';
 import type { DownloadJobData, DownloadJobResult, DownloadOptions } from '../types/index';
+
+function extractErrorCode(message: string): string {
+  return message.match(/^\[([A-Z_]+)\]/)?.[1] ?? '';
+}
 
 const CONCURRENCY    = parseInt(process.env.DOWNLOAD_CONCURRENCY ?? '5', 10);
 const STORAGE_DIR    = process.env.STORAGE_DIR ?? '/tmp/downloads';
@@ -59,9 +64,21 @@ async function fetchMetadata(urls: string[], opts: DownloadOptions): Promise<Vid
   const ext = opts.mode === 'audio' ? 'mp3' : 'mp4';
   return Promise.all(
     urls.map(async (url) => {
-      const filename = await getVideoFilename(url, opts).catch(
-        () => `${Date.now()}.${ext}`,
-      );
+      let filename: string;
+      try {
+        filename = await getVideoFilename(url, opts);
+      } catch (err) {
+        const code = extractErrorCode((err as Error).message);
+        if (isPermanentError(code)) {
+          // A permanent error on metadata fetch (bot detection, private video, etc.)
+          // means the actual download will also fail. Surface it immediately rather
+          // than making a second redundant yt-dlp call that hits YouTube again.
+          throw err;
+        }
+        // Transient failure — proceed with a fallback filename.
+        // The download call may succeed even if title extraction failed.
+        filename = `${Date.now()}.${ext}`;
+      }
       return { url, filename };
     }),
   );
@@ -210,8 +227,17 @@ export async function processDownloadJob(
     await Promise.all(donePromises);
   }
 
+  if (failedCount === total) {
+    throw new Error('[INTERNAL_ERROR] Every track in this download failed. No output file was created.');
+  }
+
   const zipPath       = await zip.finalize();
   const fileSizeBytes = fs.statSync(zipPath).size;
+  if (fileSizeBytes === 0) {
+    fs.rm(zipPath, { force: true }, () => {});
+    throw new Error('[OUTPUT_VALIDATION_FAILED] ZIP archive is empty after all tracks were processed.');
+  }
+
   log.info({ zipPath, zipName, fileCount: total - failedCount, failedCount, fileSizeBytes }, 'ZIP finalized');
   return { filePath: zipPath, filename: zipName, fileCount: total - failedCount, failedCount, fileSizeBytes, isZip: true };
 }

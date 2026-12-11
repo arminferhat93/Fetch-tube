@@ -5,14 +5,25 @@ import { ensureStorageDir, cleanupOldFiles } from '../services/ZipService';
 import { logger } from '../lib/logger';
 import { isPermanentError } from '../download/download-mp3';
 import { isCircuitOpen, recordBotDetection } from '../lib/ytCircuitBreaker';
+import { acquireYtSlot, releaseYtSlot } from '../lib/ytSemaphore';
 import type { DownloadJobData, DownloadJobResult } from '../types/index';
 
 const WORKER_CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY ?? '3', 10);
+
+// Optional stagger delay (ms) between consecutive YouTube job starts.
+// Adds natural spacing on top of the global concurrency semaphore.
+// Set YOUTUBE_MIN_JOB_INTERVAL_MS=5000 to enforce a 5-second gap between jobs.
+const MIN_JOB_INTERVAL_MS = parseInt(process.env.YOUTUBE_MIN_JOB_INTERVAL_MS ?? '0', 10);
+
 const log = logger.child({ component: 'worker' });
 
 // Extract the error code prefix from messages formatted as "[CODE] description".
 function extractErrorCode(message: string): string {
   return message.match(/^\[([A-Z_]+)\]/)?.[1] ?? '';
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export function startDownloadWorker(): Worker<DownloadJobData, DownloadJobResult> {
@@ -22,7 +33,20 @@ export function startDownloadWorker(): Worker<DownloadJobData, DownloadJobResult
       const jobLog = log.child({ jobId: job.id });
       jobLog.info({ mode: job.data.mode, tracks: job.data.ids?.length ?? 0, playlist: job.data.playlist ?? null }, 'job started');
 
+      // Try to acquire a global YouTube concurrency slot. If none are available,
+      // throw a retriable error so BullMQ retries with backoff after other jobs finish.
+      const acquired = await acquireYtSlot(job.id!);
+      if (!acquired) {
+        // CONCURRENCY_LIMIT is NOT in PERMANENT_ERROR_CODES — BullMQ will retry.
+        throw new Error('[CONCURRENCY_LIMIT] YouTube concurrency limit reached. Will retry shortly.');
+      }
+
       try {
+        // Stagger job starts to reduce request density.
+        if (MIN_JOB_INTERVAL_MS > 0) {
+          await sleep(MIN_JOB_INTERVAL_MS);
+        }
+
         // Don't start work if the circuit is already open from recent bot errors.
         // BOT_DETECTION is in PERMANENT_ERROR_CODES so this becomes UnrecoverableError below.
         if (await isCircuitOpen()) {
@@ -38,14 +62,20 @@ export function startDownloadWorker(): Worker<DownloadJobData, DownloadJobResult
         return result;
       } catch (err) {
         const errorCode = extractErrorCode((err as Error).message);
-        if (errorCode === 'BOT_DETECTION') {
+
+        // Both BOT_DETECTION and LOGIN_REQUIRED indicate YouTube is blocking this IP.
+        // Track them together so the circuit breaker opens on either.
+        if (errorCode === 'BOT_DETECTION' || errorCode === 'LOGIN_REQUIRED') {
           await recordBotDetection();
         }
+
         if (isPermanentError(errorCode)) {
           // Permanent failures will never succeed on retry — skip the retry queue immediately.
           throw new UnrecoverableError((err as Error).message);
         }
         throw err;
+      } finally {
+        await releaseYtSlot(job.id!);
       }
     },
     {

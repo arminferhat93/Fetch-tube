@@ -7,6 +7,7 @@ import pinoHttp from 'pino-http';
 import http from 'http';
 import { logger } from './src/lib/logger';
 import downloadRoutes from './src/routes/download.routes';
+import healthRoutes from './src/routes/health.routes';
 import { startDownloadWorker } from './src/jobs/DownloadWorker';
 
 const app = express();
@@ -63,6 +64,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // API routes (rate limiters applied per-route inside the router)
 app.use('/api', downloadRoutes);
+app.use('/api', healthRoutes);
 
 // Swagger UI — development and staging only; never expose in production
 if (!isProd) {

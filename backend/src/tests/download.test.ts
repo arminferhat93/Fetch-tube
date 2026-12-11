@@ -10,12 +10,12 @@ import assert from 'node:assert/strict';
 
 import { classifyStderr, isPermanentError, PERMANENT_ERROR_CODES, buildPotArgs, buildAuthArgs, buildThrottleArgs } from '../download/download-mp3';
 
-// ── classifyStderr ───────────────────────────────────────────────────────────
+// ── classifyStderr — permanent content restrictions ──────────────────────────
 
 describe('classifyStderr — permanent content restrictions', () => {
   it('classifies private videos', () => {
     const r = classifyStderr('ERROR: [youtube] abc: This video is private', 1);
-    assert.equal(r.errorCode, 'VIDEO_PRIVATE');
+    assert.equal(r.errorCode, 'PRIVATE_VIDEO');
   });
 
   it('classifies age-restricted videos', () => {
@@ -59,7 +59,9 @@ describe('classifyStderr — permanent content restrictions', () => {
   });
 });
 
-describe('classifyStderr — transient / retriable failures', () => {
+// ── classifyStderr — bot-challenge errors ────────────────────────────────────
+
+describe('classifyStderr — bot-challenge errors', () => {
   it('classifies bot detection (Sign in to confirm)', () => {
     const r = classifyStderr("ERROR: Sign in to confirm you're not a bot", 1);
     assert.equal(r.errorCode, 'BOT_DETECTION');
@@ -70,10 +72,15 @@ describe('classifyStderr — transient / retriable failures', () => {
     assert.equal(r.errorCode, 'BOT_DETECTION');
   });
 
-  it('classifies LOGIN_REQUIRED from mweb player as BOT_DETECTION (not auth)', () => {
-    // LOGIN_REQUIRED on a public video = GVS PO Token binding experiment, not real auth
+  it('classifies LOGIN_REQUIRED from mweb player status as LOGIN_REQUIRED (not BOT_DETECTION)', () => {
+    // playability status: LOGIN_REQUIRED = GVS PO Token binding experiment
     const r = classifyStderr('[youtube] abc: mweb player response playability status: LOGIN_REQUIRED', 1);
-    assert.equal(r.errorCode, 'BOT_DETECTION');
+    assert.equal(r.errorCode, 'LOGIN_REQUIRED');
+  });
+
+  it('classifies generic LOGIN_REQUIRED text as LOGIN_REQUIRED', () => {
+    const r = classifyStderr('ERROR: [youtube] abc: LOGIN_REQUIRED', 1);
+    assert.equal(r.errorCode, 'LOGIN_REQUIRED');
   });
 
   it('classifies rate limiting (429)', () => {
@@ -85,49 +92,83 @@ describe('classifyStderr — transient / retriable failures', () => {
     const r = classifyStderr('ERROR: Too Many Requests', 1);
     assert.equal(r.errorCode, 'RATE_LIMITED');
   });
+});
 
-  it('classifies network errors', () => {
-    const r = classifyStderr('ERROR: Unable to connect to YouTube', 1);
+// ── classifyStderr — network errors ─────────────────────────────────────────
+
+describe('classifyStderr — network errors', () => {
+  it('classifies connection timeout as NETWORK_TIMEOUT', () => {
+    const r = classifyStderr('ERROR: Read timed out', 1);
+    assert.equal(r.errorCode, 'NETWORK_TIMEOUT');
+  });
+
+  it('classifies ReadTimeout as NETWORK_TIMEOUT', () => {
+    const r = classifyStderr('ERROR: ReadTimeoutError: HTTPSConnectionPool', 1);
+    assert.equal(r.errorCode, 'NETWORK_TIMEOUT');
+  });
+
+  it('classifies connection refused as NETWORK_ERROR', () => {
+    const r = classifyStderr('ERROR: Connection refused', 1);
     assert.equal(r.errorCode, 'NETWORK_ERROR');
   });
 
-  it('classifies connection refused', () => {
-    const r = classifyStderr('ERROR: Connection refused', 1);
+  it('classifies unable to connect as NETWORK_ERROR', () => {
+    const r = classifyStderr('ERROR: Unable to connect to YouTube', 1);
     assert.equal(r.errorCode, 'NETWORK_ERROR');
   });
 });
 
+// ── classifyStderr — infrastructure failures ─────────────────────────────────
+
 describe('classifyStderr — infrastructure failures', () => {
-  it('classifies PO token provider errors', () => {
-    const r = classifyStderr('ERROR: pot-provider returned an error', 1);
-    assert.equal(r.errorCode, 'PO_TOKEN_FAILURE');
+  it('classifies PO token provider connection error as PO_TOKEN_PROVIDER_UNAVAILABLE', () => {
+    const r = classifyStderr('ERROR: pot-provider connection refused to bgutil host', 1);
+    assert.equal(r.errorCode, 'PO_TOKEN_PROVIDER_UNAVAILABLE');
   });
 
-  it('classifies 403 Forbidden', () => {
+  it('classifies PO token generation error as PO_TOKEN_GENERATION_FAILED', () => {
+    const r = classifyStderr('ERROR: pot-provider returned an error generating token', 1);
+    assert.equal(r.errorCode, 'PO_TOKEN_GENERATION_FAILED');
+  });
+
+  it('classifies BgUtils error without connection keyword as PO_TOKEN_GENERATION_FAILED', () => {
+    const r = classifyStderr('ERROR: BgUtils failed to produce a token', 1);
+    assert.equal(r.errorCode, 'PO_TOKEN_GENERATION_FAILED');
+  });
+
+  it('classifies 403 Forbidden as HTTP_403', () => {
     const r = classifyStderr('ERROR: HTTP Error 403: Forbidden', 1);
     assert.equal(r.errorCode, 'HTTP_403');
   });
 
-  it('classifies ffmpeg muxing errors', () => {
+  it('classifies ffmpeg muxing errors as FFMPEG_FAILED', () => {
     const r = classifyStderr('ERROR: ffmpeg exited with code 1', 1);
-    assert.equal(r.errorCode, 'FFMPEG_ERROR');
+    assert.equal(r.errorCode, 'FFMPEG_FAILED');
   });
 
-  it('falls through to EXTRACTION_FAILED for unrecognised output', () => {
+  it('falls through to INTERNAL_ERROR for unrecognised output', () => {
     const r = classifyStderr('some completely unknown error message XYZ', 1);
-    assert.equal(r.errorCode, 'EXTRACTION_FAILED');
+    assert.equal(r.errorCode, 'INTERNAL_ERROR');
   });
 });
 
-describe('classifyStderr — ordering (private/age-restricted before bot-detection)', () => {
-  it('private video is classified as VIDEO_PRIVATE even if stderr also contains "Use --cookies"', () => {
+// ── classifyStderr — ordering (must check private/age-restricted before bot) ─
+
+describe('classifyStderr — ordering', () => {
+  it('private video classified before bot-detection even with --cookies hint', () => {
     const r = classifyStderr('ERROR: This video is private. Use --cookies to authenticate', 1);
-    assert.equal(r.errorCode, 'VIDEO_PRIVATE');
+    assert.equal(r.errorCode, 'PRIVATE_VIDEO');
   });
 
   it('age-restricted classified before generic bot-detection', () => {
     const r = classifyStderr('ERROR: age-restricted. Sign in to confirm', 1);
     assert.equal(r.errorCode, 'AGE_RESTRICTED');
+  });
+
+  it('BOT_DETECTION classified before LOGIN_REQUIRED when both phrases present', () => {
+    // "Sign in to confirm" appears before playability status check
+    const r = classifyStderr("ERROR: Sign in to confirm you're not a bot. LOGIN_REQUIRED", 1);
+    assert.equal(r.errorCode, 'BOT_DETECTION');
   });
 });
 
@@ -135,8 +176,12 @@ describe('classifyStderr — ordering (private/age-restricted before bot-detecti
 
 describe('isPermanentError', () => {
   const permanentCodes = [...PERMANENT_ERROR_CODES];
-  // Codes NOT in PERMANENT_ERROR_CODES — retryable infrastructure/transient failures.
-  const transientCodes = ['NETWORK_ERROR', 'PO_TOKEN_FAILURE', 'EXTRACTION_FAILED', 'FFMPEG_ERROR'];
+  // Codes NOT in PERMANENT_ERROR_CODES — retriable infrastructure/transient failures.
+  const transientCodes = [
+    'NETWORK_ERROR', 'NETWORK_TIMEOUT',
+    'PO_TOKEN_PROVIDER_UNAVAILABLE', 'PO_TOKEN_GENERATION_FAILED',
+    'INTERNAL_ERROR', 'FFMPEG_FAILED', 'OUTPUT_VALIDATION_FAILED',
+  ];
 
   for (const code of permanentCodes) {
     it(`returns true for ${code}`, () => assert.equal(isPermanentError(code), true));
@@ -150,6 +195,15 @@ describe('isPermanentError', () => {
     assert.equal(isPermanentError('UNKNOWN_CODE'), false);
     assert.equal(isPermanentError(''), false);
   });
+});
+
+// ── isPermanentError — bot-blocking codes all permanent ──────────────────────
+
+describe('isPermanentError — bot-blocking codes are permanent', () => {
+  it('returns true for BOT_DETECTION',  () => assert.equal(isPermanentError('BOT_DETECTION'),  true));
+  it('returns true for LOGIN_REQUIRED', () => assert.equal(isPermanentError('LOGIN_REQUIRED'), true));
+  it('returns true for RATE_LIMITED',   () => assert.equal(isPermanentError('RATE_LIMITED'),   true));
+  it('returns true for HTTP_403',       () => assert.equal(isPermanentError('HTTP_403'),       true));
 });
 
 // ── buildPotArgs — no authentication flags ───────────────────────────────────
@@ -275,12 +329,4 @@ describe('buildThrottleArgs', () => {
     assert.ok(!args.includes('--username'), 'must not contain --username');
     assert.ok(!args.includes('--password'), 'must not contain --password');
   });
-});
-
-// ── isPermanentError — spot-checks for no-retry codes ───────────────────────
-
-describe('isPermanentError — bot-blocking codes are permanent', () => {
-  it('returns true for BOT_DETECTION', () => assert.equal(isPermanentError('BOT_DETECTION'), true));
-  it('returns true for RATE_LIMITED',  () => assert.equal(isPermanentError('RATE_LIMITED'),  true));
-  it('returns true for HTTP_403',      () => assert.equal(isPermanentError('HTTP_403'),      true));
 });
