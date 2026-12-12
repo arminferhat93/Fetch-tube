@@ -2,6 +2,7 @@ import { chromium } from 'playwright-core';
 import fs from 'fs';
 import path from 'path';
 import { logger } from './logger';
+import { sendLoginFailureAlert } from './mailer';
 
 const log = logger.child({ component: 'ytLogin' });
 
@@ -118,12 +119,15 @@ export async function loginAndSaveCookies(
     } catch (e) {
       const screenshotDir = process.env.COOKIES_DIR ?? '/app/cookies';
       const screenshotPath = path.join(screenshotDir, `login-verify-${email.replace(/[@.]/g, '_')}.png`);
+      let savedPath: string | undefined;
       try {
         await page.screenshot({ path: screenshotPath, fullPage: true });
+        savedPath = screenshotPath;
         log.warn({ email, screenshotPath, url: page.url() }, 'login: stuck on Google verification page — screenshot saved');
       } catch {
         log.warn({ email, url: page.url() }, 'login: stuck on Google verification page (screenshot also failed)');
       }
+      void sendLoginFailureAlert(email, savedPath);
       throw e;
     }
 

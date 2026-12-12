@@ -9,6 +9,7 @@ import { logger } from './src/lib/logger';
 import downloadRoutes from './src/routes/download.routes';
 import healthRoutes from './src/routes/health.routes';
 import { startDownloadWorker } from './src/jobs/DownloadWorker';
+import { sendTestEmail, isMailerConfigured } from './src/lib/mailer';
 
 const app = express();
 const isProd = process.env.NODE_ENV === 'production';
@@ -104,6 +105,12 @@ const port = Number(process.env.PORT ?? 4000);
 http.createServer(app).listen(port, () => {
   logger.info({ port }, 'server listening');
   checkBgutil();
+  if (isMailerConfigured()) {
+    const alertTo = process.env.ALERT_EMAIL!;
+    sendTestEmail(alertTo)
+      .then(() => logger.info({ to: alertTo }, 'mailer: startup test email sent'))
+      .catch((err) => logger.warn({ err: (err as Error).message }, 'mailer: startup test email failed'));
+  }
 });
 
 function checkBgutil(): void {

@@ -7,6 +7,7 @@ import { isPermanentError } from '../download/download-mp3';
 import { isCircuitOpen, recordBotDetection } from '../lib/ytCircuitBreaker';
 import { acquireYtSlot, releaseYtSlot, resetSemaphore } from '../lib/ytSemaphore';
 import { getNextCookiePath, startCookieRefreshLoop } from '../lib/cookiePool';
+import { sendJobFailureAlert } from '../lib/mailer';
 import type { DownloadJobData, DownloadJobResult } from '../types/index';
 
 const WORKER_CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY ?? '3', 10);
@@ -92,6 +93,7 @@ export function startDownloadWorker(): Worker<DownloadJobData, DownloadJobResult
 
   worker.on('failed', (job, err) => {
     log.error({ jobId: job?.id, err: err.message }, 'job failed');
+    void sendJobFailureAlert(job?.id ?? 'unknown', err.message);
   });
 
   log.info({ concurrency: WORKER_CONCURRENCY }, 'worker started');

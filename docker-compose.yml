@@ -42,6 +42,12 @@ services:
       YT_ACCOUNT_3: ${YT_ACCOUNT_3:-}
       YT_ACCOUNT_4: ${YT_ACCOUNT_4:-}
       YT_ACCOUNT_5: ${YT_ACCOUNT_5:-}
+      TZ: Europe/Sarajevo
+      GF_SMTP_HOST: ${GF_SMTP_HOST:-}
+      GF_SMTP_USER: ${GF_SMTP_USER:-}
+      GF_SMTP_PASSWORD: ${GF_SMTP_PASSWORD:-}
+      GF_SMTP_FROM_ADDRESS: ${GF_SMTP_FROM_ADDRESS:-}
+      ALERT_EMAIL: ${ALERT_EMAIL:-}
     depends_on:
       redis:
         condition: service_healthy
