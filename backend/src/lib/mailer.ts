@@ -13,8 +13,8 @@ function createTransport() {
   if (!hostRaw || !user || !pass) return null;
 
   const [host, portStr] = hostRaw.split(':');
-  const port   = parseInt(portStr ?? '465', 10);
-  const secure = port === 465;
+  const port   = parseInt(portStr ?? '587', 10);
+  const secure = port === 465; // 465 = SSL, 587 = STARTTLS
 
   return nodemailer.createTransport({
     host,
@@ -72,7 +72,7 @@ export async function sendJobFailureAlert(jobId: string, errorMessage: string): 
 }
 
 // Sends a cookie-login failure alert with an optional screenshot attachment.
-export async function sendLoginFailureAlert(email: string, screenshotPath?: string): Promise<void> {
+export async function sendLoginFailureAlert(email: string, screenshotPath?: string, verifyNumber?: string): Promise<void> {
   if (!ALERT_TO) return;
   const time = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Sarajevo' });
   await sendMail({
@@ -83,6 +83,7 @@ export async function sendLoginFailureAlert(email: string, screenshotPath?: stri
       ``,
       `Account : ${email}`,
       `Time    : ${time} (Europe/Sarajevo)`,
+      verifyNumber ? `\nGoogle verification number shown on screen: ${verifyNumber}\n(Tap this number on your phone to approve the login.)` : '',
       ``,
       screenshotPath
         ? `A screenshot of the Google verification page is attached.`

@@ -120,6 +120,37 @@ export async function loginAndSaveCookies(
       const screenshotDir = process.env.COOKIES_DIR ?? '/app/cookies';
       const screenshotPath = path.join(screenshotDir, `login-verify-${email.replace(/[@.]/g, '_')}.png`);
       let savedPath: string | undefined;
+
+      // Try to extract the tap-to-verify number Google shows on the challenge page
+      let verifyNumber: string | undefined;
+      try {
+        // Google renders the number in a large text element on the challenge screen.
+        // The selector targets the most common challenge layouts.
+        verifyNumber = await page.evaluate(() => {
+          const selectors = [
+            '[data-sendtoverificationnumber]',
+            '.verification-code',
+            '#idvPreregisteredPhoneNumber',
+          ];
+          for (const sel of selectors) {
+            const el = document.querySelector(sel);
+            if (el?.textContent?.trim()) return el.textContent.trim();
+          }
+          // Fallback: find any element whose text is a short number (1–3 digits)
+          const all = Array.from(document.querySelectorAll('div, span, h1, h2'));
+          for (const el of all) {
+            const t = el.textContent?.trim() ?? '';
+            if (/^\d{1,3}$/.test(t)) return t;
+          }
+          return undefined;
+        }) as string | undefined;
+        if (verifyNumber) {
+          log.warn({ email, verifyNumber }, 'login: Google verification number detected');
+        }
+      } catch {
+        // non-critical
+      }
+
       try {
         await page.screenshot({ path: screenshotPath, fullPage: true });
         savedPath = screenshotPath;
@@ -127,7 +158,7 @@ export async function loginAndSaveCookies(
       } catch {
         log.warn({ email, url: page.url() }, 'login: stuck on Google verification page (screenshot also failed)');
       }
-      void sendLoginFailureAlert(email, savedPath);
+      void sendLoginFailureAlert(email, savedPath, verifyNumber);
       throw e;
     }
 
