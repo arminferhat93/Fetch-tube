@@ -9,6 +9,7 @@ import { logger } from './src/lib/logger';
 import downloadRoutes from './src/routes/download.routes';
 import healthRoutes from './src/routes/health.routes';
 import { startDownloadWorker } from './src/jobs/DownloadWorker';
+import { startHealthCheckLoop } from './src/jobs/HealthCheck';
 import { sendTestEmail, isMailerConfigured } from './src/lib/mailer';
 
 const app = express();
@@ -105,6 +106,7 @@ const port = Number(process.env.PORT ?? 4000);
 http.createServer(app).listen(port, () => {
   logger.info({ port }, 'server listening');
   checkBgutil();
+  startHealthCheckLoop();
   if (isMailerConfigured()) {
     const alertTo = process.env.ALERT_EMAIL!;
     sendTestEmail(alertTo)
