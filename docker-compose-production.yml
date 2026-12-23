@@ -71,14 +71,15 @@ services:
   frontend:
     build:
       context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-}
+        VITE_SITE_URL: ${VITE_SITE_URL:-https://fetch-tube.com/}
+        VITE_GA_MEASUREMENT_ID: ${VITE_GA_MEASUREMENT_ID:-}
+        VITE_SUPPORT_EMAIL: ${VITE_SUPPORT_EMAIL:-}
+        VITE_CREATED_BY: ${VITE_CREATED_BY:-}
     restart: unless-stopped
     environment:
       NODE_ENV: production
-      VITE_API_URL: ${VITE_API_URL:-}
-      VITE_SITE_URL: ${VITE_SITE_URL:-}
-      VITE_GA_MEASUREMENT_ID: ${VITE_GA_MEASUREMENT_ID:-}
-      VITE_SUPPORT_EMAIL: ${VITE_SUPPORT_EMAIL:-}
-      VITE_CREATED_BY: ${VITE_CREATED_BY:-}
     depends_on:
       - backend
 
