@@ -8,7 +8,9 @@
     "dev": "tsx watch --env-file ../.env app.ts",
     "dev:docker": "tsx watch app.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test src/tests/security.test.ts src/tests/download.test.ts"
+    "test": "node --import tsx --test src/tests/security.test.ts src/tests/download.test.ts",
+    "healthcheck": "tsx --env-file ../.env -e \"import { runHealthCheck } from './src/jobs/HealthCheck'; const r = await runHealthCheck(); console.log(JSON.stringify(r, null, 2)); process.exit(r.ok ? 0 : 1);\"",
+    "healthcheck:docker": "tsx -e \"import { runHealthCheck } from './src/jobs/HealthCheck'; const r = await runHealthCheck(); console.log(JSON.stringify(r, null, 2)); process.exit(r.ok ? 0 : 1);\""
   },
   "dependencies": {
     "archiver": "^7.0.1",
@@ -24,7 +26,7 @@
     "jade": "~1.11.0",
     "js-yaml": "^5.2.1",
     "morgan": "~1.9.1",
-    "nodemailer": "^10.6.6",
+    "nodemailer": "^10.6.11",
     "pino": "^10.3.1",
     "pino-http": "^11.0.0",
     "pino-pretty": "^13.1.3",
