@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test src/tests/security.test.ts src/tests/download.test.ts",
     "healthcheck": "tsx --env-file ../.env src/scripts/run-healthcheck.ts",
-    "healthcheck:docker": "tsx src/scripts/run-healthcheck.ts"
+    "healthcheck:docker": "tsx src/scripts/run-healthcheck.ts",
+    "test-mailer:docker": "tsx src/scripts/test-mailer.ts"
   },
   "dependencies": {
     "archiver": "^7.0.1",
