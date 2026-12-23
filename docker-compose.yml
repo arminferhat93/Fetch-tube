@@ -50,7 +50,7 @@ services:
       ALERT_EMAIL: ${ALERT_EMAIL:-}
       HEALTH_CHECK_SITE_URL: ${HEALTH_CHECK_SITE_URL:-https://fetch-tube.com}
       HEALTH_CHECK_API_BASE: ${HEALTH_CHECK_API_BASE:-http://localhost:4000}
-      HEALTH_CHECK_INTERVAL_MS: ${HEALTH_CHECK_INTERVAL_MS:-3600000}
+      HEALTH_CHECK_INTERVAL_MS: ${HEALTH_CHECK_INTERVAL_MS:-10800000}
     depends_on:
       redis:
         condition: service_healthy

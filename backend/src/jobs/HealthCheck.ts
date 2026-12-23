@@ -21,8 +21,16 @@ const SITE_URL       = process.env.HEALTH_CHECK_SITE_URL ?? 'https://fetch-tube.
 // In Docker, override to http://localhost:4000 to avoid the nginx round-trip.
 const API_BASE       = process.env.HEALTH_CHECK_API_BASE ?? SITE_URL;
 const ALERT_TO       = process.env.ALERT_EMAIL ?? '';
-const INTERVAL_MS    = Number(process.env.HEALTH_CHECK_INTERVAL_MS ?? 60 * 60 * 1000);
-const TEST_VIDEO_URL = 'https://www.youtube.com/watch?v=nzqENQHcCzc';
+const INTERVAL_MS = Number(process.env.HEALTH_CHECK_INTERVAL_MS ?? 3 * 60 * 60 * 1000);
+
+const TEST_VIDEOS = [
+  'https://www.youtube.com/watch?v=nzqENQHcCzc',
+  'https://youtu.be/CYUq4kFB2mo?si=eFplde0OsprEagJN',
+];
+
+function pickTestVideo(): string {
+  return TEST_VIDEOS[Math.floor(Math.random() * TEST_VIDEOS.length)];
+}
 
 interface Step {
   name: string;
@@ -51,9 +59,10 @@ async function pollStatus(jobId: string, apiOrigin = API_BASE, timeoutMs = 5 * 6
 }
 
 export async function runHealthCheck(): Promise<Report> {
-  const start     = Date.now();
-  const timestamp = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Sarajevo' });
-  const steps: Step[] = [];
+  const start        = Date.now();
+  const timestamp    = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Sarajevo' });
+  const steps: Step[]    = [];
+  const testVideoUrl = pickTestVideo();
   let downloadPath: string | undefined;
 
   const pass = (name: string, detail?: string) => {
@@ -86,7 +95,7 @@ export async function runHealthCheck(): Promise<Report> {
       pass('launch_browser', CHROMIUM_EXEC);
     } catch (e) { fail('launch_browser', (e as Error).message); }
 
-    const context = await browser.newContext({
+    const context = await browser!.newContext({
       acceptDownloads: true,
       viewport: { width: 1280, height: 800 },
       userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -121,8 +130,8 @@ export async function runHealthCheck(): Promise<Report> {
 
     // ── 3. Fill YouTube URL in textarea ──────────────────────────────────────
     try {
-      await page.fill('textarea', TEST_VIDEO_URL);
-      pass('fill_url', TEST_VIDEO_URL);
+      await page.fill('textarea', testVideoUrl);
+      pass('fill_url', testVideoUrl);
     } catch (e) { fail('fill_url', (e as Error).message); }
 
     // ── 4. Submit and capture job ID ──────────────────────────────────────────
