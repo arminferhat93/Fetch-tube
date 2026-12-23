@@ -44,14 +44,14 @@ export async function sendMail(opts: {
     log.warn('mailer: SMTP not configured — skipping email');
     return;
   }
-  await transport.sendMail({
+  const info = await transport.sendMail({
     from: FROM,
     to: opts.to,
     subject: opts.subject,
     text: opts.text,
     attachments: opts.attachments,
   });
-  log.info({ to: opts.to, subject: opts.subject }, 'mailer: email sent');
+  log.info({ to: opts.to, subject: opts.subject, messageId: info.messageId, response: info.response }, 'mailer: email sent');
 }
 
 // Sends a job-failure alert to ALERT_EMAIL.
