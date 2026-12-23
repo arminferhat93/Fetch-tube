@@ -17,7 +17,9 @@ function resolveChromium(): string {
 }
 const CHROMIUM_EXEC  = resolveChromium();
 const SITE_URL       = process.env.HEALTH_CHECK_SITE_URL ?? 'https://fetch-tube.com';
-const API_BASE       = process.env.HEALTH_CHECK_API_BASE ?? 'http://localhost:4000';
+// API_BASE defaults to SITE_URL so polling goes to the same host the browser used.
+// In Docker, override to http://localhost:4000 to avoid the nginx round-trip.
+const API_BASE       = process.env.HEALTH_CHECK_API_BASE ?? SITE_URL;
 const ALERT_TO       = process.env.ALERT_EMAIL ?? '';
 const INTERVAL_MS    = Number(process.env.HEALTH_CHECK_INTERVAL_MS ?? 60 * 60 * 1000);
 const TEST_VIDEO_URL = 'https://www.youtube.com/watch?v=nzqENQHcCzc';
@@ -38,7 +40,8 @@ interface Report {
 async function pollStatus(jobId: string, timeoutMs = 5 * 60_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const res  = await fetch(`${API_BASE}/api/downloads/${jobId}/status`);
+    const res = await fetch(`${API_BASE}/api/downloads/${jobId}/status`);
+    if (!res.ok) throw new Error(`status API returned HTTP ${res.status} for job ${jobId}`);
     const body = await res.json() as { status: string; error?: string };
     if (body.status === 'completed') return;
     if (body.status === 'failed') throw new Error(body.error ?? 'job failed with no error message');
