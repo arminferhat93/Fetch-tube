@@ -37,11 +37,11 @@ interface Report {
   steps: Step[];
 }
 
-async function pollStatus(jobId: string, timeoutMs = 5 * 60_000): Promise<void> {
+async function pollStatus(jobId: string, apiOrigin = API_BASE, timeoutMs = 5 * 60_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const res = await fetch(`${API_BASE}/api/downloads/${jobId}/status`);
-    if (!res.ok) throw new Error(`status API returned HTTP ${res.status} for job ${jobId}`);
+    const res = await fetch(`${apiOrigin}/api/downloads/${jobId}/status`);
+    if (!res.ok) throw new Error(`status API returned HTTP ${res.status} for job ${jobId} (${apiOrigin})`);
     const body = await res.json() as { status: string; error?: string };
     if (body.status === 'completed') return;
     if (body.status === 'failed') throw new Error(body.error ?? 'job failed with no error message');
@@ -108,7 +108,7 @@ export async function runHealthCheck(): Promise<Report> {
 
       // Click the first organic result pointing to fetch-tube.com
       await page.locator('a[href*="fetch-tube.com"]').first().click({ timeout: 10_000 });
-      await page.waitForSelector('textarea', { timeout: 20_000 });
+      await page.waitForSelector('textarea', { timeout: 10_000 });
       pass('navigate_google', `landed on ${page.url()}`);
     } catch (e) {
       // Fallback: navigate directly if Google is blocked or shows CAPTCHA
@@ -127,11 +127,17 @@ export async function runHealthCheck(): Promise<Report> {
 
     // ── 4. Submit and capture job ID ──────────────────────────────────────────
     let jobId: string | undefined;
+    // Also capture the origin the browser actually used so polling goes to the
+    // same host (the frontend may call http://localhost:4000 or the live origin).
+    let jobApiOrigin: string = API_BASE;
     page.on('response', async (resp) => {
       if (resp.url().includes('/api/downloads') && resp.request().method() === 'POST') {
         try {
           const body = await resp.json() as { jobId?: string };
-          if (body.jobId) jobId = body.jobId;
+          if (body.jobId) {
+            jobId = body.jobId;
+            jobApiOrigin = new URL(resp.url()).origin;
+          }
         } catch { /* ignore */ }
       }
     });
@@ -143,14 +149,14 @@ export async function runHealthCheck(): Promise<Report> {
         await new Promise<void>((r) => setTimeout(r, 300));
       }
       if (!jobId) fail('submit', 'could not capture job ID from API response within 15 s');
-      pass('submit', `jobId=${jobId}`);
+      pass('submit', `jobId=${jobId} api=${jobApiOrigin}`);
     } catch (e) {
       if (!jobId) fail('submit', (e as Error).message);
     }
 
     // ── 5. Poll status API until completed ───────────────────────────────────
     try {
-      await pollStatus(jobId!);
+      await pollStatus(jobId!, jobApiOrigin);
       pass('poll_status', `jobId=${jobId} completed`);
     } catch (e) { fail('poll_status', (e as Error).message); }
 
