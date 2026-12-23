@@ -5,7 +5,17 @@ import { sendMail } from '../lib/mailer';
 
 const log = logger.child({ component: 'healthcheck' });
 
-const CHROMIUM_EXEC  = process.env.CHROMIUM_PATH ?? '/usr/bin/chromium-browser';
+function resolveChromium(): string {
+  if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
+  // Docker / Linux
+  if (fs.existsSync('/usr/bin/chromium-browser')) return '/usr/bin/chromium-browser';
+  if (fs.existsSync('/usr/bin/chromium'))          return '/usr/bin/chromium';
+  // macOS
+  const mac = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  if (fs.existsSync(mac)) return mac;
+  return '/usr/bin/chromium-browser'; // fallback — will produce a clear error at launch
+}
+const CHROMIUM_EXEC  = resolveChromium();
 const SITE_URL       = process.env.HEALTH_CHECK_SITE_URL ?? 'https://fetch-tube.com';
 const API_BASE       = process.env.HEALTH_CHECK_API_BASE ?? 'http://localhost:4000';
 const ALERT_TO       = process.env.ALERT_EMAIL ?? '';
@@ -58,18 +68,20 @@ export async function runHealthCheck(): Promise<Report> {
 
   try {
     // ── 1. Launch browser ────────────────────────────────────────────────────
-    browser = await chromium.launch({
-      executablePath: CHROMIUM_EXEC,
-      headless: true,
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-blink-features=AutomationControlled',
-        '--window-size=1280,800',
-      ],
-    });
-    pass('launch_browser');
+    try {
+      browser = await chromium.launch({
+        executablePath: CHROMIUM_EXEC,
+        headless: true,
+        args: [
+          '--no-sandbox',
+          '--disable-setuid-sandbox',
+          '--disable-dev-shm-usage',
+          '--disable-blink-features=AutomationControlled',
+          '--window-size=1280,800',
+        ],
+      });
+      pass('launch_browser', CHROMIUM_EXEC);
+    } catch (e) { fail('launch_browser', (e as Error).message); }
 
     const context = await browser.newContext({
       acceptDownloads: true,
