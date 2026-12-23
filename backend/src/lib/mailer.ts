@@ -22,6 +22,9 @@ function createTransport() {
     secure,
     auth: { user, pass },
     tls: { rejectUnauthorized: false },
+    connectionTimeout: 10_000,  // 10s to establish TCP connection
+    greetingTimeout:   10_000,  // 10s for server SMTP greeting
+    socketTimeout:     15_000,  // 15s of inactivity during send
   });
 }
 
